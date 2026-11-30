@@ -202,3 +202,18 @@ func TestTheStatusBarShowsTheActiveSpacesKey(t *testing.T) {
 		t.Errorf("acme status %q, want acme's key", got)
 	}
 }
+
+func TestCollapsingAGroupInAnotherSpaceHidesItsConnections(t *testing.T) {
+	f := spaceCatalog()
+	m := newStoreModel(t, f)
+	press(m, text("2")...)
+	m.st.SetCursorGroup("data")
+	press(m, keyEnter)
+	list := strings.Join(plainList(m), "\n")
+	if !strings.Contains(list, "▸ 1 data") || strings.Contains(list, "db") {
+		t.Fatalf("acme list after collapsing data:\n%s", list)
+	}
+	if want := [][]string{{"acme/data"}}; !reflect.DeepEqual(f.collapsed, want) {
+		t.Errorf("saved %v, want %v", f.collapsed, want)
+	}
+}
