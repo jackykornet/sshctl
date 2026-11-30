@@ -31,6 +31,23 @@ jobs:
               - 'docs/guide.md'  # TestGuideListsTheCommands reads it
               - '.gitattributes'
               - '.github/workflows/**'
+  # Scans the whole history for secrets on every change, docs included, so
+  # it does not wait on the changes filter. False positives go in
+  # .gitleaksignore by fingerprint.
+  secrets:
+    runs-on: ubuntu-latest
+    env:
+      GITLEAKS_VERSION: 8.30.1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install gitleaks
+        run: |
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            | tar -xz -C "$RUNNER_TEMP" gitleaks
+      - name: gitleaks
+        run: '"$RUNNER_TEMP/gitleaks" git . --redact --no-banner -v'
   test:
     needs: changes
     if: needs.changes.outputs.code == 'true'
