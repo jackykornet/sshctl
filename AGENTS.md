@@ -22,6 +22,7 @@ Run from the repository root. CI (`.github/workflows/ci.yml`) runs these, so run
 - `gofmt -l .` must print nothing (CI checks this on Ubuntu).
 - `go vet ./...` (CI runs it on Ubuntu, macOS and Windows).
 - `go test -race ./...` (CI runs it on Ubuntu, macOS and Windows).
+- `gitleaks git .` must find no leaks (CI's `secrets` job scans the whole history on every change, docs too). A false positive goes in `.gitleaksignore` by the fingerprint gitleaks prints.
 
 CI does not cross-vet, so also run `GOOS=windows go vet ./...` locally to catch Windows-only build errors before pushing.
 CI skips its test and build jobs when a change touches nothing in the `changes` filter of `ci.yml` (Go files, `go.mod`/`go.sum`, test data, completion scripts, `docs/guide.md`, `.gitattributes`, workflows). Add a path there when a test or the build starts reading a new file.

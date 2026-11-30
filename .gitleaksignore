@@ -1,0 +1,3 @@
+# Findings gitleaks reports that are not secrets, by fingerprint.
+# newKeyBlob is a fake test public key (base64 of "...newkey01").
+6028b40bbb8ee11e9ea5be2135fa7355a1ec540a:cmd/sshctl/bootstrap_test.go:generic-api-key:23
