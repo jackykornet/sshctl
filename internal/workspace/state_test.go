@@ -446,6 +446,35 @@ func TestCollapsedGroupsAreKeptPerSpace(t *testing.T) {
 	}
 }
 
+func TestCollapsedGroupHidesMembersInEverySpace(t *testing.T) {
+	s := spaced()
+	s.SetSpace("acme")
+	s.SetCollapsed("prod", true)
+	if got, want := rowNames(s.Rows()), []string{"[prod]", "[web]", "api", "[spare]"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("acme rows with prod collapsed = %v, want %v", got, want)
+	}
+	s.SetCollapsed("prod", false)
+	if got, want := rowNames(s.Rows()), []string{"[prod]", "db", "[web]", "api", "[spare]"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("acme rows with prod expanded = %v, want %v", got, want)
+	}
+}
+
+func TestCollapsingAGroupLeavesTheSameNameInOtherSpaces(t *testing.T) {
+	s := spaced()
+	s.SetCollapsed("web", true)
+	s.SetSpace("acme")
+	if got, want := rowNames(s.Rows()), []string{"[prod]", "db", "[web]", "api", "[spare]"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("acme rows with home's web collapsed = %v, want %v", got, want)
+	}
+	s.SetCollapsed("web", true)
+	s.SetCollapsed("prod", true)
+	s.SetSpace("")
+	s.SetCollapsed("web", false)
+	if got, want := rowNames(s.Rows()), []string{"[web]", "web-1", "[]", "loose"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("home rows with acme's web collapsed = %v, want %v", got, want)
+	}
+}
+
 func TestEachSpaceKeepsItsActiveConnectionAndCyclesWithinIt(t *testing.T) {
 	s := spaced()
 	mustOpen(t, s, "web-1")

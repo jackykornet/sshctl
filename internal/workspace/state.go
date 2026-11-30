@@ -566,7 +566,7 @@ func (s *State) Rows() []Row {
 			return
 		}
 		rows = append(rows, Row{Group: group})
-		if filtering || !s.collapsed[group] {
+		if filtering || !s.Collapsed(group) {
 			rows = append(rows, members...)
 		}
 	}
