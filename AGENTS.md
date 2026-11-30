@@ -57,6 +57,8 @@ Ticket branches start from `main` and open a pull request back into it. Work spa
 
 A release is a milestone titled with its version tag (`v0.6.0`). Put each ticket the release needs in it. When the milestone has no open issues left (or is closed by hand) and CI has passed on `main`, `.github/workflows/milestone-release.yml` closes it, tags `main` with its title and runs `release.yml`, which builds the binaries and publishes the release with generated notes. Issues close when their fix reaches `main`, so the pull request that brings a feature branch to `main` must say `Closes #N` for every issue it finishes, the parent issue too. Never reuse a version: a milestone whose tag exists is not released again.
 
+A patch release ships a bug fix ahead of the next planned milestone. Create a milestone for the next patch version (`v0.8.2` after `v0.8.1`) and put the issue in it before its pull request merges; the merge then releases it once CI passes. If the issue is already closed, add it to the milestone and leave the milestone open: the next passing CI run on `main` releases it, or `gh workflow run milestone-release.yml` does when CI has already passed. Closing the milestone by hand releases only if CI on `main` has passed at that moment. The release tags `main`'s tip, so it carries everything merged since the last tag.
+
 ## Security & Configuration
 
 Do not commit credentials, private keys, or machine-specific configuration. Keep secrets in environment variables or an approved secret store, and document required configuration with safe example values.
