@@ -139,14 +139,17 @@ func TestRemoteCommandIsPassedToSSH(t *testing.T) {
 	}
 }
 
+// sshctl version and its alias --version print the same line.
 func TestVersion(t *testing.T) {
 	fakeHome(t)
-	var out bytes.Buffer
-	if err := run([]string{"--version"}, strings.NewReader(""), &out, &out); err != nil {
-		t.Fatal(err)
-	}
-	if out.String() != "sshctl dev\n" {
-		t.Errorf("--version = %q, want sshctl dev", out)
+	for _, args := range [][]string{{"version"}, {"--version"}} {
+		var out bytes.Buffer
+		if err := run(args, strings.NewReader(""), &out, &out); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		if out.String() != "sshctl dev\n" {
+			t.Errorf("%v = %q, want sshctl dev", args, out)
+		}
 	}
 }
 

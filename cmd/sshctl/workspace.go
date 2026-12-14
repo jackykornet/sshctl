@@ -38,6 +38,7 @@ func (a *app) runWorkspace() error {
 		ReadClipboard:   platform.ReadClipboard,
 		Resolve:         resolveEndpoint,
 		CommandNames:    commandNames,
+		Version:         buildVersion(),
 	})
 }
 
