@@ -3,3 +3,6 @@
 .devcontainer/.atlas-snapshot.tgz
 /sshctl
 /sshctl.exe
+
+# Throwaway probe tests (AGENTS.md, Testing Guidelines)
+*_probe_test.go
