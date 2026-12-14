@@ -28,7 +28,13 @@ func (a *app) runWorkspace() error {
 	if _, err := exec.LookPath("ssh"); err != nil {
 		return fmt.Errorf("the Workspace needs the OpenSSH client: %w", err)
 	}
-	return workspace.Run(workspace.Options{
+	return workspace.Run(a.workspaceOptions())
+}
+
+// workspaceOptions wires the Workspace to the config, the Connection
+// catalog, ssh and, unless workspace.updateCheck is false, the Update check.
+func (a *app) workspaceOptions() workspace.Options {
+	opts := workspace.Options{
 		Catalog:         catalog.New(a.cfgPath, a.legacy, a.ssh),
 		Command:         a.sessionCommand,
 		PrefixKey:       a.cfg.Workspace.PrefixKey,
@@ -38,7 +44,15 @@ func (a *app) runWorkspace() error {
 		ReadClipboard:   platform.ReadClipboard,
 		Resolve:         resolveEndpoint,
 		CommandNames:    commandNames,
-	})
+		Version:         buildVersion(),
+	}
+	if a.cfg.Workspace.ChecksForUpdates() {
+		opts.Latest = func() (string, error) {
+			rel, err := a.latestRelease()
+			return rel.Tag, err
+		}
+	}
+	return opts
 }
 
 // resolveTimeout bounds the "ssh -G" behind the Workspace pane's header.

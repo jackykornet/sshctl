@@ -11,7 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-var update = flag.Bool("update", false, "rewrite golden files")
+var updateGolden = flag.Bool("update", false, "rewrite golden files")
 
 func newTestModel(t *testing.T, w, h int) *Model {
 	t.Helper()
@@ -24,13 +24,16 @@ func newTestModel(t *testing.T, w, h int) *Model {
 		},
 		groups:   []string{"web"},
 		identity: "/home/me/.ssh/id_ed25519",
-	}})
+	}, Version: testVersion})
 	if err != nil {
 		t.Fatal(err)
 	}
 	m.Update(tea.WindowSizeMsg{Width: w, Height: h})
 	return m
 }
+
+// testVersion is the build version the golden layouts show.
+const testVersion = "v1.2.3"
 
 func press(m *Model, keys ...tea.KeyPressMsg) tea.Cmd {
 	var cmd tea.Cmd
@@ -69,7 +72,7 @@ func compareGolden(t *testing.T, name, got string, w int) {
 		}
 	}
 	path := filepath.Join("testdata", name+".golden")
-	if *update {
+	if *updateGolden {
 		if err := os.MkdirAll("testdata", 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -122,6 +125,19 @@ func TestLayoutGolden(t *testing.T) {
 		m := newTestModel(t, 80, 24)
 		press(m, keyPrefix, text("?")[0])
 		golden(t, "help", m)
+	})
+	t.Run("status bar shows the version when wide", func(t *testing.T) {
+		m := newTestModel(t, 140, 8)
+		golden(t, "version-wide", m)
+	})
+	t.Run("status bar drops the version when narrow", func(t *testing.T) {
+		m := newTestModel(t, 80, 8)
+		golden(t, "version-narrow", m)
+	})
+	t.Run("help header shows the version", func(t *testing.T) {
+		m := newTestModel(t, 60, 6)
+		press(m, keyPrefix, text("?")[0])
+		golden(t, "version-help", m)
 	})
 	t.Run("help scrolled", func(t *testing.T) {
 		m := newTestModel(t, 80, 12)
@@ -247,4 +263,32 @@ func isQuit(cmd tea.Cmd) bool {
 	}
 	_, ok := cmd().(tea.QuitMsg)
 	return ok
+}
+
+// The help header always shows the version; the status bar shows it only
+// when it fits beside every hint, and drops it before any hint.
+func TestVersionShown(t *testing.T) {
+	statusLine := func(m *Model) string {
+		lines := strings.Split(ansi.Strip(m.render()), "\n")
+		return lines[len(lines)-1]
+	}
+	wide := newTestModel(t, 140, 8)
+	if got := statusLine(wide); !strings.HasSuffix(strings.TrimRight(got, " "), "sshctl "+testVersion) {
+		t.Errorf("wide status bar = %q, want the version at its right", got)
+	}
+	// Room for the key and the hints but not the version as well: the
+	// version goes first.
+	keyed := newTestModel(t, 120, 8)
+	if got := statusLine(keyed); !strings.Contains(got, "key: id_ed25519") || strings.Contains(got, testVersion) {
+		t.Errorf("status bar = %q, want the key and no version", got)
+	}
+	narrow := newTestModel(t, 80, 8)
+	if got := statusLine(narrow); strings.Contains(got, testVersion) {
+		t.Errorf("narrow status bar = %q, want no version", got)
+	}
+	help := newTestModel(t, 50, 8)
+	press(help, keyPrefix, text("?")[0])
+	if title := strings.Split(ansi.Strip(help.render()), "\n")[0]; !strings.Contains(title, "sshctl "+testVersion) {
+		t.Errorf("help header = %q, want the version", title)
+	}
 }

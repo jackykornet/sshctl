@@ -401,3 +401,33 @@ func TestSaveKeepsMachineLocalStateInStateFile(t *testing.T) {
 		t.Errorf("Load = %+v, want %+v", got, c)
 	}
 }
+
+func TestWorkspaceUpdateCheckIsOnUnlessFalse(t *testing.T) {
+	for _, tt := range []struct {
+		workspace string
+		want      bool
+	}{
+		{`{}`, true},
+		{`{"updateCheck":true}`, true},
+		{`{"updateCheck":false}`, false},
+	} {
+		path := writeConfig(t, `{"version":7,"workspace":`+tt.workspace+`}`)
+		c, err := Load(path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := c.Workspace.ChecksForUpdates(); got != tt.want {
+			t.Errorf("%s: ChecksForUpdates = %v, want %v", tt.workspace, got, tt.want)
+		}
+		if err := Save(path, c); err != nil {
+			t.Fatal(err)
+		}
+		again, err := Load(path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := again.Workspace.ChecksForUpdates(); got != tt.want {
+			t.Errorf("%s: after Save, ChecksForUpdates = %v, want %v", tt.workspace, got, tt.want)
+		}
+	}
+}

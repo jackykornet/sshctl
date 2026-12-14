@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/sshctl/sshctl/internal/atomicfile"
 	"github.com/sshctl/sshctl/internal/tunnel"
@@ -178,6 +179,15 @@ type Workspace struct {
 	PrefixKey string `json:"prefixKey,omitempty"`
 	// ScrollbackLines is how many lines of history each tab keeps.
 	ScrollbackLines int `json:"scrollbackLines,omitempty"`
+	// UpdateCheck turns the Workspace's Update check (ADR-0013) off when
+	// false; nil means on.
+	UpdateCheck *bool `json:"updateCheck,omitempty"`
+}
+
+// ChecksForUpdates reports whether the Workspace runs the Update check:
+// unless updateCheck is false.
+func (w Workspace) ChecksForUpdates() bool {
+	return w.UpdateCheck == nil || *w.UpdateCheck
 }
 
 // State is what belongs to one machine (ADR-0004), saved in state.json.
@@ -200,6 +210,15 @@ type State struct {
 	ActiveSpace string `json:"activeSpace,omitempty"`
 	// ListWidth is the width of the connection list in columns.
 	ListWidth int `json:"listWidth,omitempty"`
+	// UpdateCheck is the last successful Update check (ADR-0013), or nil.
+	UpdateCheck *UpdateCheck `json:"updateCheck,omitempty"`
+}
+
+// UpdateCheck is the cache of a successful Update check: when it ran and
+// the latest release tag it found. A failed check leaves it as it was.
+type UpdateCheck struct {
+	CheckedAt time.Time `json:"checkedAt"`
+	Latest    string    `json:"latest"`
 }
 
 // stateFile is state.json's format.
