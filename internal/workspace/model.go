@@ -53,6 +53,15 @@ type Options struct {
 	// is reached only with sshctl -c <alias> (ADR-0011), so the add/edit
 	// form warns about it.
 	CommandNames []string
+	// Version is sshctl's build version, shown in the help screen's header
+	// and at the right of the status bar when it has room. Empty shows none.
+	Version string
+	// Latest asks for the latest sshctl release's tag: the Update check
+	// (ADR-0013). The Workspace runs it off the Bubble Tea loop at startup
+	// when Version is a release and no check has succeeded within
+	// update.Interval. When nil (workspace.updateCheck is false), there is
+	// no check and no update is shown. Tests never reach the network.
+	Latest func() (string, error)
 }
 
 type focus int
@@ -107,6 +116,9 @@ type Model struct {
 	// endpoints caches each Connection's resolved endpoint for the pane's
 	// header, by alias, from the moment it is asked for.
 	endpoints map[string]endpoint
+	// latestTag is the latest release's tag as the Update check knows it, or
+	// "" when it does not.
+	latestTag string
 }
 
 // An endpoint is a Connection's user@host[:port] for the pane's header.
@@ -162,6 +174,7 @@ func New(opts Options) (*Model, error) {
 	if snap.Include != nil {
 		m.offerInclude(snap.Include)
 	}
+	m.startUpdateCheck()
 	return m, nil
 }
 
@@ -226,6 +239,9 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 		return m.ev.listen()
 	case endpointMsg:
 		m.endpoints[msg.alias] = endpoint{done: true, text: msg.text}
+		return m.ev.listen()
+	case updateCheckedMsg:
+		m.updateChecked(msg)
 		return m.ev.listen()
 	case clipboardMsg:
 		return tea.Batch(tea.SetClipboard(msg.text), m.ev.listen())

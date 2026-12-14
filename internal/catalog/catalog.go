@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/sshctl/sshctl/internal/config"
 	"github.com/sshctl/sshctl/internal/openssh"
@@ -313,6 +314,24 @@ func (c *Catalog) History() ([]string, error) {
 func (c *Catalog) RecordOpen(alias string) error {
 	return c.update(func(cfg *config.Config) error {
 		cfg.RecordOpen(alias)
+		return nil
+	})
+}
+
+// UpdateCheck returns the last successful Update check, or nil when none
+// has succeeded on this machine.
+func (c *Catalog) UpdateCheck() (*config.UpdateCheck, error) {
+	cfg, err := config.Load(c.configPath, c.legacy)
+	if err != nil {
+		return nil, err
+	}
+	return cfg.UpdateCheck, nil
+}
+
+// RecordUpdateCheck caches a successful Update check: at, it found latest.
+func (c *Catalog) RecordUpdateCheck(latest string, at time.Time) error {
+	return c.update(func(cfg *config.Config) error {
+		cfg.UpdateCheck = &config.UpdateCheck{CheckedAt: at.UTC(), Latest: latest}
 		return nil
 	})
 }

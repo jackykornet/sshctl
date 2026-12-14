@@ -1,0 +1,6 @@
+  Keys · sshctl v0.8.0 is available (you have v0.7.0)  Esc close · ↑/↓/PgUp/PgDn scroll             
+  ↑/↓/k/j              move the cursor                                                              
+  Enter/Space          open or switch to a connection, or toggle a group                            
+  ←/→/h/l              on a group: collapse / expand it                                             
+  ↓ 19 more below (↓ / PgDn)                                                                        
+ no active connection · key: OpenSSH default                                                        

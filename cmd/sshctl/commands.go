@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"slices"
 	"strings"
 
@@ -27,6 +28,9 @@ type app struct {
 	// when set, for group connect; nil means platform.OpenSSH. Tests
 	// replace it.
 	openTerminal func(alias, key string) error
+	// httpClient is what the Update check asks GitHub with; nil means
+	// update.Latest's default. Tests point it at a test server.
+	httpClient *http.Client
 }
 
 func run(args []string, in io.Reader, out, errOut io.Writer) error {
@@ -36,7 +40,7 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 		return nil
 	}
 	if !startWorkspace && args[0] == "--version" {
-		fmt.Fprintln(out, "sshctl "+buildVersion())
+		printVersion(out)
 		return nil
 	}
 	p, legacy, err := config.Paths()
@@ -208,6 +212,9 @@ var commands = []command{
 	{name: "completion", forms: []form{
 		{args: "bash|zsh|fish|powershell", help: "Print the shell completion script; the Guide\n(docs/guide.md) says how to enable it", run: (*app).completion},
 	}},
+	{name: "version", forms: []form{
+		{args: "[--check]", opts: []string{"check"}, help: "Print sshctl's version (--version is the same);\nwith --check, ask GitHub whether a newer\nrelease exists", run: (*app).versionCommand},
+	}},
 }
 
 // commandNames is the name of every built-in command. An alias of the same
@@ -377,7 +384,7 @@ Commands:
 	}
 	fmt.Fprintf(w, "\n%s\n\nUse sshctl <command> --help for command usage.\n", wrapText(
 		"Options take the form --name value or --name=value, anywhere after the command name; "+
-			andList(shorts)+" stand for "+andList(longs)+", and -- ends the options. --version prints the version.",
+			andList(shorts)+" stand for "+andList(longs)+", and -- ends the options. --version is sshctl version.",
 		helpWidth))
 }
 

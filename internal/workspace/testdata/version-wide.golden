@@ -1,0 +1,8 @@
+›▾ 1 web                    │                                                                                                               
+   ○ prod-web public site   │                                                                                                               
+   ○ staging                │                                                                                                               
+ ▾ ungrouped                │  Select a connection and press Enter.                                                                         
+   ○ db-main postgres       │                                                                                                               
+   ○ old-box (missing)      │                                                                                                               
+────────────────────────────┴───────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ LIST no active connection · key: id_ed25519                   Enter open · / filter · a add · e edit · d delete · ^B ? help  sshctl v1.2.3 
