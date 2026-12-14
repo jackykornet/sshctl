@@ -53,6 +53,9 @@ type Options struct {
 	// is reached only with sshctl -c <alias> (ADR-0011), so the add/edit
 	// form warns about it.
 	CommandNames []string
+	// Version is sshctl's build version, shown in the help screen's header
+	// and at the right of the status bar when it has room. Empty shows none.
+	Version string
 }
 
 type focus int

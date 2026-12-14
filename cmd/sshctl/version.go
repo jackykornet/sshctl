@@ -1,6 +1,10 @@
 package main
 
-import "runtime/debug"
+import (
+	"fmt"
+	"io"
+	"runtime/debug"
+)
 
 // version is the release tag, set at build time by the release workflow
 // with -ldflags "-X main.version=<tag>".
@@ -16,4 +20,18 @@ func buildVersion() string {
 		return info.Main.Version
 	}
 	return "dev"
+}
+
+// printVersion prints the line sshctl version and --version print.
+func printVersion(w io.Writer) {
+	fmt.Fprintln(w, "sshctl "+buildVersion())
+}
+
+// versionCommand is sshctl version.
+func (a *app) versionCommand(in input) error {
+	if len(in.args) > 0 {
+		return errUsage
+	}
+	printVersion(a.out)
+	return nil
 }
