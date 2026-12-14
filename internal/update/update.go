@@ -34,6 +34,10 @@ type Release struct {
 	URL string
 }
 
+// InstallURL is the Install guide, which says how to upgrade sshctl the way
+// it was installed.
+const InstallURL = "https://github.com/jackykornet/sshctl/blob/main/docs/install.md"
+
 // ReleaseURL is the GitHub page of the release tagged tag.
 func ReleaseURL(tag string) string {
 	return "https://github.com/jackykornet/sshctl/releases/tag/" + tag

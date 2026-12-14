@@ -7,9 +7,11 @@ import (
 	"os"
 	"slices"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/sshctl/sshctl/internal/catalog"
+	"github.com/sshctl/sshctl/internal/config"
 )
 
 type commandCall struct {
@@ -79,6 +81,11 @@ type fakeCatalog struct {
 	groupColors map[string]string
 	spaceColors map[string]string
 	colorOps    []string
+
+	// updateCheck is the last Update check UpdateCheck returns;
+	// RecordUpdateCheck replaces it and records it in updateChecks.
+	updateCheck  *config.UpdateCheck
+	updateChecks []config.UpdateCheck
 }
 
 func (f *fakeCatalog) SetGroupColor(space, group, color string) error {
@@ -302,6 +309,15 @@ func (f *fakeCatalog) RecordOpen(alias string) error {
 }
 
 func (f *fakeCatalog) History() ([]string, error) { return slices.Clone(f.history), nil }
+
+func (f *fakeCatalog) UpdateCheck() (*config.UpdateCheck, error) { return f.updateCheck, nil }
+
+func (f *fakeCatalog) RecordUpdateCheck(latest string, at time.Time) error {
+	c := config.UpdateCheck{CheckedAt: at, Latest: latest}
+	f.updateChecks = append(f.updateChecks, c)
+	f.updateCheck = &c
+	return nil
+}
 
 func (f *fakeCatalog) SetGroup(alias, group string) error {
 	if f.failGroup {
