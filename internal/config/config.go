@@ -179,6 +179,15 @@ type Workspace struct {
 	PrefixKey string `json:"prefixKey,omitempty"`
 	// ScrollbackLines is how many lines of history each tab keeps.
 	ScrollbackLines int `json:"scrollbackLines,omitempty"`
+	// UpdateCheck turns the Workspace's Update check (ADR-0013) off when
+	// false; nil means on.
+	UpdateCheck *bool `json:"updateCheck,omitempty"`
+}
+
+// ChecksForUpdates reports whether the Workspace runs the Update check:
+// unless updateCheck is false.
+func (w Workspace) ChecksForUpdates() bool {
+	return w.UpdateCheck == nil || *w.UpdateCheck
 }
 
 // State is what belongs to one machine (ADR-0004), saved in state.json.

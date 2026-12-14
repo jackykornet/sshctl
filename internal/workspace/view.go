@@ -2,12 +2,13 @@ package workspace
 
 import (
 	"fmt"
-	"github.com/sshctl/sshctl/internal/openssh"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/sshctl/sshctl/internal/openssh"
+	"github.com/sshctl/sshctl/internal/update"
 )
 
 // Colors are basic ANSI colors so they follow the user's terminal theme.
@@ -705,8 +706,8 @@ func (m *Model) helpLines() (title string, body []string) {
 		width = max(width, ansi.StringWidth(labels[i]))
 	}
 	title = "  " + boldStyle.Render("Keys")
-	if v := m.versionLabel(); v != "" {
-		title += dimStyle.Render(" · " + v)
+	if v := m.helpVersion(); v != "" {
+		title += dimStyle.Render(" · ") + v
 	}
 	title += dimStyle.Render("  " + (&helpScreen{}).hints()[0].String())
 	for i, b := range bindings {
@@ -780,8 +781,8 @@ func (m *Model) renderStatus(w int) string {
 		rights = append(rights, hints.String())
 	}
 	// The version goes first, so it is dropped before any hint is.
-	if v := m.versionLabel(); v != "" && len(rights) > 0 {
-		rights = append([]string{rights[0] + "  " + dimStyle.Render(v)}, rights...)
+	if v := m.statusVersion(); v != "" && len(rights) > 0 {
+		rights = append([]string{rights[0] + "  " + v}, rights...)
 	}
 hints:
 	for _, right := range rights {
@@ -799,13 +800,31 @@ hints:
 	return barStyle.Render(strings.ReplaceAll(fit(line, w), "\x1b[m", "\x1b[m"+open))
 }
 
-// versionLabel is how the help screen and the status bar show sshctl's
-// version, or "" when it is unknown.
-func (m *Model) versionLabel() string {
+// statusVersion is sshctl's version as the status bar shows it, dim, or
+// "sshctl v0.7.0 → v0.8.0" in the accent colour when the Update check knows
+// of a newer release; "" when the version is unknown.
+func (m *Model) statusVersion() string {
 	if m.opts.Version == "" {
 		return ""
 	}
-	return "sshctl " + m.opts.Version
+	if n := m.newer(); n != "" {
+		return accentStyle.Render("sshctl " + m.opts.Version + " → " + n)
+	}
+	return dimStyle.Render("sshctl " + m.opts.Version)
+}
+
+// helpVersion is sshctl's version as the help screen's header shows it,
+// dim, or, when the Update check knows of a newer release, a notice in the
+// accent colour linked to the Install guide; "" when the version is
+// unknown.
+func (m *Model) helpVersion() string {
+	if m.opts.Version == "" {
+		return ""
+	}
+	if n := m.newer(); n != "" {
+		return accentStyle.Hyperlink(update.InstallURL).Render("sshctl " + n + " is available (you have " + m.opts.Version + ")")
+	}
+	return dimStyle.Render("sshctl " + m.opts.Version)
 }
 
 // statusHints are the hint lines for the status line's right side, for the

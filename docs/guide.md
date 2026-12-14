@@ -279,8 +279,10 @@ The mouse selects connections and tabs and scrolls history. Click a group header
 Optional settings go in a `workspace` object in the config file:
 
 ```json
-"workspace": { "prefixKey": "ctrl+a", "scrollbackLines": 20000 }
+"workspace": { "prefixKey": "ctrl+a", "scrollbackLines": 20000, "updateCheck": false }
 ```
+
+`updateCheck` (on by default) is the Workspace's Update check ([ADR-0013](adr/0013-update-check.md)): when the Workspace opens it asks GitHub for the latest release in the background, as `sshctl version --check` does, at most once a day, and never holds up the screen. Only a release build checks. It sends nothing but the request itself (with `User-Agent: sshctl/<version>`), and a failure is silent; the next open tries again. When a newer release is out, the status bar's version reads `sshctl v0.7.0 → v0.8.0` in cyan, and the help screen's header says `sshctl v0.8.0 is available (you have v0.7.0)`, linked to the [install guide](install.md); upgrade the way you installed. Set it to `false` to turn the check off; `sshctl version --check` still works.
 
 The list width is this machine's own state: sshctl keeps it in `state.json`, not `config.json`.
 

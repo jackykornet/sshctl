@@ -1,6 +1,11 @@
 package workspace
 
-import "github.com/sshctl/sshctl/internal/catalog"
+import (
+	"time"
+
+	"github.com/sshctl/sshctl/internal/catalog"
+	"github.com/sshctl/sshctl/internal/config"
+)
 
 // Snapshot is what the Workspace loads at startup and on refresh. Its
 // Collapsed groups apply at startup only.
@@ -73,4 +78,10 @@ type Catalog interface {
 	// catalog.ErrNoDotfiles when none is set, or an error wrapping
 	// catalog.ErrProvisionRefused when the setting that applies is none.
 	ProvisionRepo(alias string) (string, error)
+	// UpdateCheck returns the last successful Update check (ADR-0013), or
+	// nil when none has succeeded on this machine.
+	UpdateCheck() (*config.UpdateCheck, error)
+	// RecordUpdateCheck caches a successful Update check: at, it found
+	// latest.
+	RecordUpdateCheck(latest string, at time.Time) error
 }

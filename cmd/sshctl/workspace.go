@@ -13,6 +13,7 @@ import (
 	"github.com/sshctl/sshctl/internal/config"
 	"github.com/sshctl/sshctl/internal/openssh"
 	"github.com/sshctl/sshctl/internal/platform"
+	"github.com/sshctl/sshctl/internal/update"
 	"github.com/sshctl/sshctl/internal/workspace"
 )
 
@@ -28,7 +29,13 @@ func (a *app) runWorkspace() error {
 	if _, err := exec.LookPath("ssh"); err != nil {
 		return fmt.Errorf("the Workspace needs the OpenSSH client: %w", err)
 	}
-	return workspace.Run(workspace.Options{
+	return workspace.Run(a.workspaceOptions())
+}
+
+// workspaceOptions wires the Workspace to the config, the Connection
+// catalog, ssh and, unless workspace.updateCheck is false, the Update check.
+func (a *app) workspaceOptions() workspace.Options {
+	opts := workspace.Options{
 		Catalog:         catalog.New(a.cfgPath, a.legacy, a.ssh),
 		Command:         a.sessionCommand,
 		PrefixKey:       a.cfg.Workspace.PrefixKey,
@@ -39,7 +46,15 @@ func (a *app) runWorkspace() error {
 		Resolve:         resolveEndpoint,
 		CommandNames:    commandNames,
 		Version:         buildVersion(),
-	})
+	}
+	if a.cfg.Workspace.ChecksForUpdates() {
+		client, v := a.httpClient, opts.Version
+		opts.Latest = func() (string, error) {
+			rel, err := update.Latest(context.Background(), client, v)
+			return rel.Tag, err
+		}
+	}
+	return opts
 }
 
 // resolveTimeout bounds the "ssh -G" behind the Workspace pane's header.

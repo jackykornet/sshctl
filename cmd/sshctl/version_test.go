@@ -63,6 +63,39 @@ func cachedCheck(t *testing.T, a *app) *config.UpdateCheck {
 	return c
 }
 
+// The Workspace's Update check asks GitHub through a's client unless
+// workspace.updateCheck is false.
+func TestWorkspaceUpdateCheckFollowsTheConfig(t *testing.T) {
+	off := false
+	for _, tt := range []struct {
+		name  string
+		check *bool
+		want  bool
+	}{
+		{"on by default", nil, true},
+		{"off with updateCheck false", &off, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			withVersion(t, "v0.7.0")
+			cfg := config.New()
+			cfg.Workspace.UpdateCheck = tt.check
+			a, _ := cliTree(t, "", cfg, "")
+			s := releases(t, a, latestRelease("v0.8.0"))
+			latest := a.workspaceOptions().Latest
+			if (latest != nil) != tt.want {
+				t.Fatalf("Latest set = %v, want %v", latest != nil, tt.want)
+			}
+			if latest == nil {
+				return
+			}
+			tag, err := latest()
+			if err != nil || tag != "v0.8.0" || s.sent != 1 {
+				t.Errorf("Latest = %q, %v after %d requests; want v0.8.0 from one", tag, err, s.sent)
+			}
+		})
+	}
+}
+
 func TestVersionPrintsTheVersion(t *testing.T) {
 	withVersion(t, "v0.7.0")
 	a, out := cliTree(t, "", config.New(), "")
