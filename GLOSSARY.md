@@ -82,6 +82,12 @@ _Avoid_: Beta, feature flag, preview
 The full-screen view shown by running `sshctl` without arguments: the Space bar, the connection list of the active Space, the tabbed session pane and the status bar.
 _Avoid_: UI, dashboard, window
 
+## Releases
+
+**Update check**:
+Asking GitHub whether a newer sshctl release exists than the one running, and telling the user; sshctl never installs it. Only a release build (`vX.Y.Z`) has one. `sshctl version --check` runs it on demand.
+_Avoid_: Auto-update, upgrade, self-update
+
 ## Identity
 
 **Selected identity**:

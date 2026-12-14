@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"slices"
 	"strings"
 
@@ -27,6 +28,9 @@ type app struct {
 	// when set, for group connect; nil means platform.OpenSSH. Tests
 	// replace it.
 	openTerminal func(alias, key string) error
+	// httpClient is what the Update check asks GitHub with; nil means
+	// update.Latest's default. Tests point it at a test server.
+	httpClient *http.Client
 }
 
 func run(args []string, in io.Reader, out, errOut io.Writer) error {
@@ -209,7 +213,7 @@ var commands = []command{
 		{args: "bash|zsh|fish|powershell", help: "Print the shell completion script; the Guide\n(docs/guide.md) says how to enable it", run: (*app).completion},
 	}},
 	{name: "version", forms: []form{
-		{help: "Print sshctl's version; --version is the same", run: (*app).versionCommand},
+		{args: "[--check]", opts: []string{"check"}, help: "Print sshctl's version (--version is the same);\nwith --check, ask GitHub whether a newer\nrelease exists", run: (*app).versionCommand},
 	}},
 }
 

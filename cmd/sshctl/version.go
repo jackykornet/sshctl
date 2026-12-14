@@ -1,9 +1,13 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"runtime/debug"
+	"time"
+
+	"github.com/sshctl/sshctl/internal/update"
 )
 
 // version is the release tag, set at build time by the release workflow
@@ -27,11 +31,34 @@ func printVersion(w io.Writer) {
 	fmt.Fprintln(w, "sshctl "+buildVersion())
 }
 
-// versionCommand is sshctl version.
+// versionCommand is sshctl version. With --check it runs the Update check
+// (ADR-0013): it asks GitHub for the latest release, says whether it is
+// newer, and caches a successful answer in state.json. A failed check is
+// an error; a build that is not a release has no check.
 func (a *app) versionCommand(in input) error {
 	if len(in.args) > 0 {
 		return errUsage
 	}
-	printVersion(a.out)
+	if !in.flag("check") {
+		printVersion(a.out)
+		return nil
+	}
+	v := buildVersion()
+	if !update.Checkable(v) {
+		fmt.Fprintf(a.out, "sshctl %s is not a release build and has no update check\n", v)
+		return nil
+	}
+	rel, err := update.Latest(context.Background(), a.httpClient, v)
+	if err != nil {
+		return err
+	}
+	if err := a.catalog().RecordUpdateCheck(rel.Tag, time.Now()); err != nil {
+		return err
+	}
+	if update.Newer(rel.Tag, v) {
+		fmt.Fprintf(a.out, "sshctl %s, %s is available: %s\n", v, rel.Tag, rel.URL)
+		return nil
+	}
+	fmt.Fprintf(a.out, "sshctl %s (latest)\n", v)
 	return nil
 }

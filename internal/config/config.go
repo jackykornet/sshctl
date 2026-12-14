@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/sshctl/sshctl/internal/atomicfile"
 	"github.com/sshctl/sshctl/internal/tunnel"
@@ -200,6 +201,15 @@ type State struct {
 	ActiveSpace string `json:"activeSpace,omitempty"`
 	// ListWidth is the width of the connection list in columns.
 	ListWidth int `json:"listWidth,omitempty"`
+	// UpdateCheck is the last successful Update check (ADR-0013), or nil.
+	UpdateCheck *UpdateCheck `json:"updateCheck,omitempty"`
+}
+
+// UpdateCheck is the cache of a successful Update check: when it ran and
+// the latest release tag it found. A failed check leaves it as it was.
+type UpdateCheck struct {
+	CheckedAt time.Time `json:"checkedAt"`
+	Latest    string    `json:"latest"`
 }
 
 // stateFile is state.json's format.

@@ -64,12 +64,14 @@ sshctl experimental list
 sshctl experimental enable|disable <feature>
 sshctl config show
 sshctl completion bash|zsh|fish|powershell
-sshctl version
+sshctl version [--check]
 ```
 
 `sshctl <alias>` connects: it runs `ssh <alias>`. A selected sshctl key adds `-i <path>`; with no override, OpenSSH chooses identities using its normal config and defaults. `sshctl <alias> -- <command>...` runs the command on the host instead, as `ssh <alias> <command>...` does, and sshctl exits with the command's exit code. A first word that is a built-in command is always the command ([ADR-0011](adr/0011-bare-alias-connects.md)): an alias named `list` or `key` is reached with `sshctl -c <alias>` (`--connect`), which scripts should use, since a later sshctl may add a command with the name of your alias. `list` marks such an alias with `(sshctl -c <alias>)`, and the Workspace's add and edit form warns about it. A bare word that is neither a command nor a Connection is refused, so a mistyped command is not sent to ssh; `-c` connects to any name ssh accepts.
 
 Options follow the GNU convention on every OS: `--name value` or `--name=value`, anywhere after the command name (`sshctl group list --space acme` and `sshctl group --space acme list` are the same), and `--` ends the options. `-c`, `-s`, `-g`, `-y` and `-h` stand for `--connect`, `--space`, `--group`, `--yes` and `--help`; every other option is long only. `sshctl version` prints the version; `sshctl --version` is the same.
+
+`sshctl version --check` is the Update check ([ADR-0013](adr/0013-update-check.md)): it asks GitHub for the latest release (`api.github.com`, within 5 seconds, through the proxy the `HTTPS_PROXY` environment sets) and prints `sshctl v0.7.0 (latest)` or `sshctl v0.7.0, v0.8.0 is available: <release URL>`. It only reports: upgrade the way you installed (see the [install guide](install.md)). If GitHub cannot be reached it says why on stderr and exits 1. A build that is not a release (`dev`, or a `go install` of an untagged commit) has no Update check, and says so. A successful check is remembered in `state.json`. No other command checks on its own.
 
 Aliases come from `~/.ssh/config` and any files it pulls in with `Include` (wildcard `Host` patterns are skipped); a Connection's description and group are sshctl metadata only. `list` shows the same Connections as the Workspace: the ssh_config aliases in ssh_config order, then Orphaned connections (metadata whose alias is no longer in ssh_config) sorted by alias and marked `(missing)`. `add` and `edit` set the same fields as the Workspace's add/edit form except Tunnels, which `sshctl tunnel` sets and `edit` keeps, and save them the same way: the Host block (HostName, User, Port, Identity file) goes to `~/.ssh/sshctl_config`, and the description, Space and group are sshctl metadata.
 
@@ -350,7 +352,7 @@ sshctl has no sync command. To keep the same Connections and Groups on every mac
 | --- | --- | --- |
 | Yes | `~/.config/sshctl/config.json` | Groups, Connections' descriptions and Groups, Provision repos, Experimental features, `workspace` settings |
 | Yes | `~/.ssh/sshctl_config` | The Host blocks sshctl writes |
-| Never | `~/.config/sshctl/state.json` | This machine's History, selected key and key list, collapsed Groups, list width |
+| Never | `~/.config/sshctl/state.json` | This machine's History, selected key and key list, collapsed Groups, list width, last Update check |
 | Never | Private keys (`~/.ssh/id_ed25519` and the like) | Copy or create them on each machine yourself |
 
 Host blocks name your hosts, users and ports, so don't put `sshctl_config` in a public repo unencrypted. Use a small private repo of its own (recommended), or chezmoi's encryption in your public dotfiles repo.
