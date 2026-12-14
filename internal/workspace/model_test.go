@@ -127,8 +127,17 @@ func TestLayoutGolden(t *testing.T) {
 		golden(t, "help", m)
 	})
 	t.Run("status bar shows the version when wide", func(t *testing.T) {
-		m := newTestModel(t, 120, 8)
+		m := newTestModel(t, 140, 8)
 		golden(t, "version-wide", m)
+	})
+	t.Run("status bar drops the version when narrow", func(t *testing.T) {
+		m := newTestModel(t, 80, 8)
+		golden(t, "version-narrow", m)
+	})
+	t.Run("help header shows the version", func(t *testing.T) {
+		m := newTestModel(t, 60, 6)
+		press(m, keyPrefix, text("?")[0])
+		golden(t, "version-help", m)
 	})
 	t.Run("help scrolled", func(t *testing.T) {
 		m := newTestModel(t, 80, 12)
@@ -263,9 +272,15 @@ func TestVersionShown(t *testing.T) {
 		lines := strings.Split(ansi.Strip(m.render()), "\n")
 		return lines[len(lines)-1]
 	}
-	wide := newTestModel(t, 120, 8)
+	wide := newTestModel(t, 140, 8)
 	if got := statusLine(wide); !strings.HasSuffix(strings.TrimRight(got, " "), "sshctl "+testVersion) {
 		t.Errorf("wide status bar = %q, want the version at its right", got)
+	}
+	// Room for the key and the hints but not the version as well: the
+	// version goes first.
+	keyed := newTestModel(t, 120, 8)
+	if got := statusLine(keyed); !strings.Contains(got, "key: id_ed25519") || strings.Contains(got, testVersion) {
+		t.Errorf("status bar = %q, want the key and no version", got)
 	}
 	narrow := newTestModel(t, 80, 8)
 	if got := statusLine(narrow); strings.Contains(got, testVersion) {

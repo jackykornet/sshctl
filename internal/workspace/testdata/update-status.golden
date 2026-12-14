@@ -1,6 +1,6 @@
-›▾ 1 web                    │                                                                                           
-   ○ staging                │                                                                                           
- ▾ ungrouped                │                                                                                           
-   ○ db-main postgres       │  Select a connection and press Enter.                                                     
-                            │                                                                                           
- LIST no active connection        Enter open · / filter · a add · e edit · d delete · ^B ? help  sshctl v0.7.0 → v0.8.0 
+›▾ 1 web                    │                                                                                                                                   
+   ○ staging                │                                                                                                                                   
+ ▾ ungrouped                │                                                                                                                                   
+   ○ db-main postgres       │  Select a connection and press Enter.                                                                                             
+                            │                                                                                                                                   
+ LIST no active connection · key: OpenSSH default                         Enter open · / filter · a add · e edit · d delete · ^B ? help  sshctl v0.7.0 → v0.8.0 

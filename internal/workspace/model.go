@@ -116,9 +116,9 @@ type Model struct {
 	// endpoints caches each Connection's resolved endpoint for the pane's
 	// header, by alias, from the moment it is asked for.
 	endpoints map[string]endpoint
-	// latest is the latest release's tag as the Update check knows it, or
+	// latestTag is the latest release's tag as the Update check knows it, or
 	// "" when it does not.
-	latest string
+	latestTag string
 }
 
 // An endpoint is a Connection's user@host[:port] for the pane's header.

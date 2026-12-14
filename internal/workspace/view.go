@@ -771,27 +771,33 @@ func (m *Model) renderStatus(w int) string {
 	if m.prefix || m.mode.modal != nil && m.mode.modal.prefixArmed() {
 		left = keyHint(m.opts.PrefixKey) + " … " + left
 	}
-	lefts := []string{left}
-	if dropKey {
-		lefts = append(lefts, strings.TrimSuffix(left, m.statusKey()))
-	}
-	line := " " + left
+	// Each candidate is a left and a right side; the first that fits wins.
+	// The version comes only with the whole left side, so it is dropped
+	// before the key and before any hint.
+	type side struct{ left, right string }
+	var candidates []side
 	var rights []string
 	for _, hints := range m.statusHints() {
 		rights = append(rights, hints.String())
 	}
-	// The version goes first, so it is dropped before any hint is.
 	if v := m.statusVersion(); v != "" && len(rights) > 0 {
-		rights = append([]string{rights[0] + "  " + v}, rights...)
+		candidates = append(candidates, side{left, rights[0] + "  " + v})
 	}
-hints:
+	lefts := []string{left}
+	if dropKey {
+		lefts = append(lefts, strings.TrimSuffix(left, m.statusKey()))
+	}
 	for _, right := range rights {
 		for _, l := range lefts {
-			// A space before the left side, at least one between, one after.
-			if gap := w - ansi.StringWidth(l) - ansi.StringWidth(right) - 2; gap >= 1 {
-				line = " " + l + strings.Repeat(" ", gap) + right + " "
-				break hints
-			}
+			candidates = append(candidates, side{l, right})
+		}
+	}
+	line := " " + left
+	for _, c := range candidates {
+		// A space before the left side, at least one between, one after.
+		if gap := w - ansi.StringWidth(c.left) - ansi.StringWidth(c.right) - 2; gap >= 1 {
+			line = " " + c.left + strings.Repeat(" ", gap) + c.right + " "
+			break
 		}
 	}
 	// The bar's reverse video carries on after each styled part, such as
@@ -804,13 +810,9 @@ hints:
 // "sshctl v0.7.0 → v0.8.0" in the accent colour when the Update check knows
 // of a newer release; "" when the version is unknown.
 func (m *Model) statusVersion() string {
-	if m.opts.Version == "" {
-		return ""
-	}
-	if n := m.newer(); n != "" {
-		return accentStyle.Render("sshctl " + m.opts.Version + " → " + n)
-	}
-	return dimStyle.Render("sshctl " + m.opts.Version)
+	return m.version(func(tag string) string {
+		return accentStyle.Render("sshctl " + m.opts.Version + " → " + tag)
+	})
 }
 
 // helpVersion is sshctl's version as the help screen's header shows it,
@@ -818,11 +820,19 @@ func (m *Model) statusVersion() string {
 // accent colour linked to the Install guide; "" when the version is
 // unknown.
 func (m *Model) helpVersion() string {
+	return m.version(func(tag string) string {
+		return accentStyle.Hyperlink(update.InstallURL).Render("sshctl " + tag + " is available (you have " + m.opts.Version + ")")
+	})
+}
+
+// version is "" when the version is unknown, newer(tag) when the Update
+// check knows of a newer release tagged tag, and else the version, dim.
+func (m *Model) version(newer func(tag string) string) string {
 	if m.opts.Version == "" {
 		return ""
 	}
-	if n := m.newer(); n != "" {
-		return accentStyle.Hyperlink(update.InstallURL).Render("sshctl " + n + " is available (you have " + m.opts.Version + ")")
+	if tag := m.newerTag(); tag != "" {
+		return newer(tag)
 	}
 	return dimStyle.Render("sshctl " + m.opts.Version)
 }

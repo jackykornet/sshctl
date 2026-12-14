@@ -53,7 +53,7 @@ func TestUpdateCheckRunsWithNoRecentCheck(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			before := time.Now()
-			m, cat, calls := newUpdateModel(t, 120, 8, "v0.7.0", cache, answer("v0.8.0"))
+			m, cat, calls := newUpdateModel(t, 160, 8, "v0.7.0", cache, answer("v0.8.0"))
 			pump(t, m, func() bool { return strings.Contains(screen(m), "v0.7.0 → v0.8.0") })
 			if n := calls.Load(); n != 1 {
 				t.Errorf("Latest ran %d times, want once", n)
@@ -73,7 +73,7 @@ func TestUpdateCheckRunsWithNoRecentCheck(t *testing.T) {
 func TestKnownUpdateShows(t *testing.T) {
 	fresh := &config.UpdateCheck{CheckedAt: time.Now().Add(-time.Hour), Latest: "v0.8.0"}
 	t.Run("status bar", func(t *testing.T) {
-		m, _, _ := newUpdateModel(t, 120, 6, "v0.7.0", fresh, answer("v0.8.0"))
+		m, _, _ := newUpdateModel(t, 160, 6, "v0.7.0", fresh, answer("v0.8.0"))
 		golden(t, "update-status", m)
 	})
 	t.Run("help header", func(t *testing.T) {
@@ -85,7 +85,7 @@ func TestKnownUpdateShows(t *testing.T) {
 		}
 	})
 	t.Run("not when the latest is no newer", func(t *testing.T) {
-		m, _, _ := newUpdateModel(t, 120, 6, "v0.8.0", fresh, answer("v0.8.0"))
+		m, _, _ := newUpdateModel(t, 160, 6, "v0.8.0", fresh, answer("v0.8.0"))
 		if s := screen(m); strings.Contains(s, "→") || !strings.Contains(s, "sshctl v0.8.0") {
 			t.Errorf("screen:\n%s\nwant the version alone", s)
 		}
@@ -118,7 +118,7 @@ func TestUpdateCheckDoesNotRun(t *testing.T) {
 		{"within a day of the last check", "v0.7.0", fresh, answer("v0.9.0"), "sshctl v0.7.0 → v0.8.0"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			m, cat, calls := newUpdateModel(t, 140, 8, tt.version, tt.cache, tt.latest)
+			m, cat, calls := newUpdateModel(t, 160, 8, tt.version, tt.cache, tt.latest)
 			quiet(t, m)
 			if n := calls.Load(); n != 0 {
 				t.Errorf("Latest ran %d times, want none", n)
@@ -135,7 +135,7 @@ func TestUpdateCheckDoesNotRun(t *testing.T) {
 
 func TestFailedUpdateCheckChangesNothing(t *testing.T) {
 	stale := &config.UpdateCheck{CheckedAt: time.Now().Add(-48 * time.Hour), Latest: "v0.7.0"}
-	m, cat, calls := newUpdateModel(t, 120, 8, "v0.7.0", stale, func() (string, error) {
+	m, cat, calls := newUpdateModel(t, 160, 8, "v0.7.0", stale, func() (string, error) {
 		return "", errors.New("no network")
 	})
 	before := screen(m)

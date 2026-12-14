@@ -13,7 +13,6 @@ import (
 	"github.com/sshctl/sshctl/internal/config"
 	"github.com/sshctl/sshctl/internal/openssh"
 	"github.com/sshctl/sshctl/internal/platform"
-	"github.com/sshctl/sshctl/internal/update"
 	"github.com/sshctl/sshctl/internal/workspace"
 )
 
@@ -48,9 +47,8 @@ func (a *app) workspaceOptions() workspace.Options {
 		Version:         buildVersion(),
 	}
 	if a.cfg.Workspace.ChecksForUpdates() {
-		client, v := a.httpClient, opts.Version
 		opts.Latest = func() (string, error) {
-			rel, err := update.Latest(context.Background(), client, v)
+			rel, err := a.latestRelease()
 			return rel.Tag, err
 		}
 	}

@@ -24,7 +24,7 @@ func (m *Model) startUpdateCheck() {
 	}
 	cache, err := m.opts.Catalog.UpdateCheck()
 	if err == nil && cache != nil {
-		m.latest = cache.Latest
+		m.latestTag = cache.Latest
 		if time.Since(cache.CheckedAt) < update.Interval {
 			return
 		}
@@ -42,14 +42,17 @@ func (m *Model) updateChecked(msg updateCheckedMsg) {
 	if msg.err != nil {
 		return
 	}
-	m.latest = msg.latest
+	m.latestTag = msg.latest
+	// A cache that cannot be written is not worth a word: the check never
+	// blocks or interrupts the Workspace, and the next start checks again.
 	_ = m.opts.Catalog.RecordUpdateCheck(msg.latest, time.Now())
 }
 
-// newer is the latest release's tag when it is newer than this build, or "".
-func (m *Model) newer() string {
-	if update.Newer(m.latest, m.opts.Version) {
-		return m.latest
+// newerTag is the latest release's tag when it is newer than this build,
+// or "".
+func (m *Model) newerTag() string {
+	if update.Newer(m.latestTag, m.opts.Version) {
+		return m.latestTag
 	}
 	return ""
 }

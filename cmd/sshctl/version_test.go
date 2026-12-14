@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -158,6 +160,32 @@ func TestVersionCheckFailureKeepsTheCache(t *testing.T) {
 	}
 	if c := cachedCheck(t, a); c == nil || *c != *old {
 		t.Errorf("cache = %+v, want it unchanged: %+v", c, old)
+	}
+}
+
+// A check that succeeds still prints its answer when its cache cannot be
+// written; the cache error then goes to stderr and the exit code is 1.
+func TestVersionCheckPrintsTheAnswerWhenTheCacheFails(t *testing.T) {
+	withVersion(t, "v0.7.0")
+	a, out := cliTree(t, "", config.New(), "")
+	var stderr bytes.Buffer
+	a.err = &stderr
+	releases(t, a, latestRelease("v0.8.0"))
+	// A directory where state.json goes: it can be neither read nor replaced.
+	state := config.StatePath(a.cfgPath)
+	if err := os.Remove(state); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(state, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	err := a.execute([]string{"version", "--check"})
+	if err == nil || exitCode(err) != 1 {
+		t.Errorf("error = %v (exit code %d), want the cache error with exit code 1", err, exitCode(err))
+	}
+	want := "sshctl v0.7.0, v0.8.0 is available: https://github.com/jackykornet/sshctl/releases/tag/v0.8.0\n"
+	if out.String() != want {
+		t.Errorf("printed %q, want %q", out.String(), want)
 	}
 }
 

@@ -86,7 +86,7 @@ _Avoid_: UI, dashboard, window
 
 **Update check**:
 Asking GitHub whether a newer sshctl release exists than the one running, and telling the user; sshctl never installs it. Only a release build (`vX.Y.Z`) has one. `sshctl version --check` runs it on demand.
-_Avoid_: Auto-update, upgrade, self-update
+_Avoid_: Auto-update, self-update (sshctl never upgrades itself; the user upgrades it the way they installed it)
 
 ## Identity
 

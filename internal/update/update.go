@@ -15,9 +15,9 @@ import (
 	"time"
 )
 
-// LatestURL is the GitHub API endpoint of the latest release, which skips
+// latestURL is the GitHub API endpoint of the latest release, which skips
 // drafts and pre-releases.
-const LatestURL = "https://api.github.com/repos/jackykornet/sshctl/releases/latest"
+const latestURL = "https://api.github.com/repos/jackykornet/sshctl/releases/latest"
 
 // Timeout is how long Latest waits for GitHub.
 const Timeout = 5 * time.Second
@@ -38,8 +38,8 @@ type Release struct {
 // it was installed.
 const InstallURL = "https://github.com/jackykornet/sshctl/blob/main/docs/install.md"
 
-// ReleaseURL is the GitHub page of the release tagged tag.
-func ReleaseURL(tag string) string {
+// releaseURL is the GitHub page of the release tagged tag.
+func releaseURL(tag string) string {
 	return "https://github.com/jackykornet/sshctl/releases/tag/" + tag
 }
 
@@ -53,7 +53,7 @@ func Latest(ctx context.Context, client *http.Client, version string) (Release, 
 	}
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, LatestURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, latestURL, nil)
 	if err != nil {
 		return Release{}, err
 	}
@@ -78,7 +78,7 @@ func Latest(ctx context.Context, client *http.Client, version string) (Release, 
 		return Release{}, errors.New("checking for updates: the latest release has no tag")
 	}
 	if body.URL == "" {
-		body.URL = ReleaseURL(body.Tag)
+		body.URL = releaseURL(body.Tag)
 	}
 	return Release{Tag: body.Tag, URL: body.URL}, nil
 }

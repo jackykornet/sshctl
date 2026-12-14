@@ -48,17 +48,21 @@ func (a *app) versionCommand(in input) error {
 		fmt.Fprintf(a.out, "sshctl %s is not a release build and has no update check\n", v)
 		return nil
 	}
-	rel, err := update.Latest(context.Background(), a.httpClient, v)
+	rel, err := a.latestRelease()
 	if err != nil {
-		return err
-	}
-	if err := a.catalog().RecordUpdateCheck(rel.Tag, time.Now()); err != nil {
 		return err
 	}
 	if update.Newer(rel.Tag, v) {
 		fmt.Fprintf(a.out, "sshctl %s, %s is available: %s\n", v, rel.Tag, rel.URL)
-		return nil
+	} else {
+		fmt.Fprintf(a.out, "sshctl %s (latest)\n", v)
 	}
-	fmt.Fprintf(a.out, "sshctl %s (latest)\n", v)
-	return nil
+	// The answer stands even when it cannot be cached.
+	return a.catalog().RecordUpdateCheck(rel.Tag, time.Now())
+}
+
+// latestRelease asks GitHub for the latest release, with a's client, as
+// this build.
+func (a *app) latestRelease() (update.Release, error) {
+	return update.Latest(context.Background(), a.httpClient, buildVersion())
 }
