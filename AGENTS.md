@@ -47,6 +47,8 @@ Use Go’s built-in `testing` package and colocate tests with implementation. Pr
 - **OpenSSH** (`internal/openssh`): tests write temporary ssh_config trees.
 - **Connection catalog** (`internal/catalog`): tests use a temporary sshctl config and ssh_config tree (`newTree`). Workspace tests replace it with `fakeCatalog` (`fixture_test.go`) through `Options.Catalog`, which every Workspace needs.
 
+A throwaway probe that needs a package's internals goes in `<name>_probe_test.go` in that package: `.gitignore` keeps it out of commits, so delete it when you are done.
+
 Tests never start the real `ssh` and never reach the network. `Options.Command`, `Options.Resolve` (the pane header's `ssh -G`), `Options.Latest` (the Update check) and `Options.Catalog` are the seams for replacing them and the config.
 
 ## Commit & Pull Request Guidelines
