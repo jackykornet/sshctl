@@ -120,6 +120,8 @@ func TestCompleteEachPosition(t *testing.T) {
 		{[]string{"group", "--"}, []string{"--space", "--yes", "--json", "--help"}},
 		{[]string{"--"}, []string{"--connect", "--help", "--version"}},
 		{[]string{"history", "--v"}, nil},
+		{[]string{"vers"}, []string{"version"}},
+		{[]string{"version", "--"}, []string{"--check", "--help"}},
 	} {
 		got := complete(t, a, tc.words...)
 		slices.Sort(got)

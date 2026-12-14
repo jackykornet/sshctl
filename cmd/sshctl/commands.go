@@ -40,7 +40,7 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 		return nil
 	}
 	if !startWorkspace && args[0] == "--version" {
-		fmt.Fprintln(out, "sshctl "+buildVersion())
+		printVersion(out)
 		return nil
 	}
 	p, legacy, err := config.Paths()
@@ -213,7 +213,7 @@ var commands = []command{
 		{args: "bash|zsh|fish|powershell", help: "Print the shell completion script; the Guide\n(docs/guide.md) says how to enable it", run: (*app).completion},
 	}},
 	{name: "version", forms: []form{
-		{args: "[--check]", opts: []string{"check"}, help: "Print the version; with --check, ask GitHub\nwhether a newer release exists", run: (*app).versionCommand},
+		{args: "[--check]", opts: []string{"check"}, help: "Print sshctl's version (--version is the same);\nwith --check, ask GitHub whether a newer\nrelease exists", run: (*app).versionCommand},
 	}},
 }
 
@@ -384,7 +384,7 @@ Commands:
 	}
 	fmt.Fprintf(w, "\n%s\n\nUse sshctl <command> --help for command usage.\n", wrapText(
 		"Options take the form --name value or --name=value, anywhere after the command name; "+
-			andList(shorts)+" stand for "+andList(longs)+", and -- ends the options. --version prints the version.",
+			andList(shorts)+" stand for "+andList(longs)+", and -- ends the options. --version is sshctl version.",
 		helpWidth))
 }
 

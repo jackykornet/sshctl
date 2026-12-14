@@ -704,7 +704,11 @@ func (m *Model) helpLines() (title string, body []string) {
 		labels[i] = m.bindingLabel(b)
 		width = max(width, ansi.StringWidth(labels[i]))
 	}
-	title = "  " + boldStyle.Render("Keys") + dimStyle.Render("  "+(&helpScreen{}).hints()[0].String())
+	title = "  " + boldStyle.Render("Keys")
+	if v := m.versionLabel(); v != "" {
+		title += dimStyle.Render(" · " + v)
+	}
+	title += dimStyle.Render("  " + (&helpScreen{}).hints()[0].String())
 	for i, b := range bindings {
 		pad := strings.Repeat(" ", width-ansi.StringWidth(labels[i]))
 		body = append(body, "  "+labels[i]+pad+"  "+dimStyle.Render(m.helpText(b)))
@@ -771,9 +775,16 @@ func (m *Model) renderStatus(w int) string {
 		lefts = append(lefts, strings.TrimSuffix(left, m.statusKey()))
 	}
 	line := " " + left
-hints:
+	var rights []string
 	for _, hints := range m.statusHints() {
-		right := hints.String()
+		rights = append(rights, hints.String())
+	}
+	// The version goes first, so it is dropped before any hint is.
+	if v := m.versionLabel(); v != "" && len(rights) > 0 {
+		rights = append([]string{rights[0] + "  " + dimStyle.Render(v)}, rights...)
+	}
+hints:
+	for _, right := range rights {
 		for _, l := range lefts {
 			// A space before the left side, at least one between, one after.
 			if gap := w - ansi.StringWidth(l) - ansi.StringWidth(right) - 2; gap >= 1 {
@@ -786,6 +797,15 @@ hints:
 	// the focus tag, ends.
 	open := strings.TrimSuffix(barStyle.Render("x"), "x\x1b[m")
 	return barStyle.Render(strings.ReplaceAll(fit(line, w), "\x1b[m", "\x1b[m"+open))
+}
+
+// versionLabel is how the help screen and the status bar show sshctl's
+// version, or "" when it is unknown.
+func (m *Model) versionLabel() string {
+	if m.opts.Version == "" {
+		return ""
+	}
+	return "sshctl " + m.opts.Version
 }
 
 // statusHints are the hint lines for the status line's right side, for the
