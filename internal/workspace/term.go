@@ -18,8 +18,8 @@ import (
 // emulator can be swapped without touching the rest of the Workspace.
 type vterm struct {
 	em *vt.SafeEmulator
-	// writeMu is held by Write (with its trim of the history), by Lines while
-	// it reads the scrollback, and by ScrollbackLen and HistoryPushed.
+	// writeMu is held by Write (with its trim of the history) and by every
+	// method that reads the history or its line numbers.
 	writeMu sync.Mutex
 	// limit is how many lines of history the pane keeps. vt is given twice as
 	// many, so Write can drop the excess itself and count it in dropped.
@@ -174,7 +174,7 @@ func (t *vterm) Cursor() (x, y int, visible bool) {
 }
 
 // ViewTop returns the line number (see HistoryPushed) of the first row the
-// view Lines(scroll) shows. Row y of that view is line ViewTop(scroll)+y:
+// view View(scroll) shows. Row y of that view is line ViewTop(scroll)+y:
 // history line i is HistoryPushed()-ScrollbackLen()+i, and screen row y is
 // HistoryPushed()+y.
 func (t *vterm) ViewTop(scroll int) int {
@@ -279,30 +279,33 @@ func (t *vterm) Word(at pos) (from, to pos, ok bool) {
 	return from, to, true
 }
 
-// Lines renders the screen as styled lines. With scroll > 0 the view moves
-// that many lines back into the scrollback.
-func (t *vterm) Lines(scroll int) []string {
+// View renders the pane scrolled back scroll lines into the history as
+// styled lines, and returns the line number of its first row (see ViewTop),
+// both taken at one moment, so output arriving meanwhile cannot shift one
+// against the other.
+func (t *vterm) View(scroll int) (lines []string, top int) {
+	// SafeEmulator locks only its own methods; the *Scrollback it returns is
+	// read unlocked, so hold writeMu to keep the runner's Write out meanwhile.
+	t.writeMu.Lock()
+	defer t.writeMu.Unlock()
 	screen := strings.Split(t.em.Render(), "\n")
 	_, h := t.Size()
 	if len(screen) > h {
 		screen = screen[:h]
 	}
-	if scroll <= 0 {
-		return screen
-	}
-	// SafeEmulator locks only its own methods; the *Scrollback it returns is
-	// read unlocked, so hold writeMu to keep the runner's Write out meanwhile.
-	t.writeMu.Lock()
 	sb := t.em.Scrollback()
 	n := sb.Len()
-	scroll = min(scroll, n)
-	lines := make([]string, 0, h)
+	scroll = max(0, min(scroll, n))
+	top = n + t.dropped - scroll
+	if scroll == 0 {
+		return screen, top
+	}
+	lines = make([]string, 0, h)
 	for i := n - scroll; i < n && len(lines) < h; i++ {
 		lines = append(lines, sb.Line(i).Render())
 	}
-	t.writeMu.Unlock()
 	for i := 0; len(lines) < h && i < len(screen); i++ {
 		lines = append(lines, screen[i])
 	}
-	return lines
+	return lines, top
 }
