@@ -22,8 +22,8 @@ type runner struct {
 	term *vterm
 	// scroll is how many lines the pane is scrolled back into history.
 	scroll int
-	// histLen is the length of the history when keepView last looked.
-	histLen int
+	// pushed is the term's HistoryPushed when keepView last looked.
+	pushed int
 	// activity is set when the program writes output (a bell is output too)
 	// and cleared when the Workspace takes it.
 	activity atomic.Bool
@@ -164,17 +164,18 @@ func startRunner(argv []string, w, h, scrollback int, sess *Session, ev *events)
 }
 
 // keepView keeps a scrolled-back view on the same history lines as output
-// arrives: when the history has grown since the last call, the view moves
-// back by as many lines. A view at the bottom keeps following the output.
-// Once the history is full its length stops growing, so the view then
-// drifts by the lines the history drops.
+// arrives: when lines have been pushed to the history since the last call
+// (HistoryPushed), the view moves back by as many lines, also once the
+// history is full and drops its oldest lines. When the lines on view are
+// dropped, the view stays at the oldest line. A view at the bottom keeps
+// following the output.
 func (r *runner) keepView() {
-	n := r.term.ScrollbackLen()
-	if r.scroll > 0 && n > r.histLen {
-		r.scroll += n - r.histLen
+	pushed := r.term.HistoryPushed()
+	if r.scroll > 0 && pushed > r.pushed {
+		r.scroll += pushed - r.pushed
 	}
-	r.scroll = min(r.scroll, n)
-	r.histLen = n
+	r.scroll = min(r.scroll, r.term.ScrollbackLen())
+	r.pushed = pushed
 }
 
 func (r *runner) resize(w, h int) {

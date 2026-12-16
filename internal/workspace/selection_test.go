@@ -53,10 +53,14 @@ func (l *inputLog) waitFor(t *testing.T, want string) {
 }
 
 // paneModel is newPaneModel with opts (its Catalog is set here), and it also
-// returns what the Session's emulator sends to its program.
+// returns what the Session's emulator sends to its program. The emulator
+// keeps opts.ScrollbackLines of history, or 100 when it is not set.
 func paneModel(t *testing.T, opts Options, out string) (*Model, *Session, *inputLog) {
 	t.Helper()
 	opts.Catalog = &fakeCatalog{entries: []Entry{{Alias: "alpha"}, {Alias: "beta"}}}
+	if opts.ScrollbackLines <= 0 {
+		opts.ScrollbackLines = 100
+	}
 	m, err := New(opts)
 	if err != nil {
 		t.Fatal(err)
@@ -65,7 +69,7 @@ func paneModel(t *testing.T, opts Options, out string) (*Model, *Session, *input
 	press(m, keyEnter)
 	sess := m.st.Active().CurrentSession()
 	w, h := m.paneSize()
-	r := &runner{term: newVterm(w, h, 100, nil)}
+	r := &runner{term: newVterm(w, h, opts.ScrollbackLines, nil)}
 	r.term.Write([]byte(strings.ReplaceAll(out, "\n", "\r\n")))
 	in := &inputLog{}
 	go io.Copy(in, r.term)
