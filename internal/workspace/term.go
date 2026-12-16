@@ -28,20 +28,26 @@ type vterm struct {
 	// erased counts the times the program erased the whole display (ESC [2J,
 	// ESC [3J); see Erased.
 	erased int
+	// copied holds the texts the program copied with OSC 52 during the
+	// current Write, which hands them to onClipboard once writeMu is released.
+	copied      []string
+	onClipboard func(string)
 }
 
 // newVterm creates an emulator of w×h cells. onClipboard receives text that
-// a remote program copies with OSC 52.
+// a remote program copies with OSC 52, from Write with no lock held, so it
+// may block until the Workspace takes it.
 func newVterm(w, h, scrollback int, onClipboard func(string)) *vterm {
 	em := vt.NewSafeEmulator(w, h)
 	em.SetScrollbackSize(2 * scrollback)
+	t := &vterm{em: em, limit: scrollback, onClipboard: onClipboard}
+	// Called from em.Write, under writeMu.
 	em.RegisterOscHandler(52, func(data []byte) bool {
 		if text, ok := parseOSC52(data); ok && onClipboard != nil {
-			onClipboard(text)
+			t.copied = append(t.copied, text)
 		}
 		return true
 	})
-	t := &vterm{em: em, limit: scrollback}
 	// Runs before vt's own handler, which it leaves to do the erasing. It is
 	// called from em.Write, under writeMu.
 	em.RegisterCsiHandler('J', func(params ansi.Params) bool {
@@ -69,15 +75,22 @@ func parseOSC52(data []byte) (string, bool) {
 }
 
 // Write feeds program output into the emulator, then drops the history's
-// oldest lines past its limit and counts them (see HistoryPushed).
+// oldest lines past its limit and counts them (see HistoryPushed). Last it
+// hands what the output copied to onClipboard, after releasing writeMu: the
+// Workspace takes writeMu to draw, so it must be free while that blocks.
 func (t *vterm) Write(p []byte) (int, error) {
 	t.writeMu.Lock()
-	defer t.writeMu.Unlock()
 	n, err := t.em.Write(p)
 	if excess := t.em.ScrollbackLen() - t.limit; excess > 0 {
 		t.em.SetScrollbackSize(t.limit) // keeps the newest lines
 		t.em.SetScrollbackSize(2 * t.limit)
 		t.dropped += excess
+	}
+	copied := t.copied
+	t.copied = nil
+	t.writeMu.Unlock()
+	for _, text := range copied {
+		t.onClipboard(text)
 	}
 	return n, err
 }

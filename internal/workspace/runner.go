@@ -71,6 +71,11 @@ func (e *events) notifyRedraw() {
 	}
 }
 
+// clipboard hands text a program copied with OSC 52 to the Workspace. It
+// blocks while the channel is full, so the caller must not hold a lock the
+// Workspace takes.
+func (e *events) clipboard(text string) { e.ch <- clipboardMsg{text} }
+
 // listen waits for the next runner message.
 func (e *events) listen() tea.Cmd {
 	return func() tea.Msg {
@@ -109,7 +114,7 @@ func startRunner(argv []string, w, h, scrollback int, sess *Session, ev *events)
 		return nil, err
 	}
 	r := &runner{pty: p, tty: tty, cmd: cmd}
-	r.term = newVterm(w, h, scrollback, func(text string) { ev.ch <- clipboardMsg{text} })
+	r.term = newVterm(w, h, scrollback, ev.clipboard)
 
 	output := make(chan struct{})
 	var lastRead atomic.Int64

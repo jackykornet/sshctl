@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -77,4 +78,38 @@ func TestSessionFloodingQueriesDoesNotFreezeWorkspace(t *testing.T) {
 		within(t, 5*time.Second, "View", func() { m.View() })
 	}
 	closeStuckTab(t, m)
+}
+
+func TestSessionFloodingClipboardDoesNotFreezeWorkspace(t *testing.T) {
+	// The program copies to the clipboard (OSC 52) more often than the
+	// Workspace takes the copies, while the pane is scrolled back.
+	m, sess, _ := paneModel(t, Options{}, strings.Repeat("line\n", 40))
+	r := m.sessions.runner(sess)
+	w, h := m.paneSize()
+	r.term = newVterm(w, h, 100, m.ev.clipboard)
+	go io.Copy(io.Discard, r.term)
+	t.Cleanup(func() { r.term.Close() })
+	r.term.Write([]byte(strings.Repeat("line\r\n", 40)))
+	m.scrollBy(r, 5)
+	copies := cap(m.ev.ch) + 4
+	go r.term.Write([]byte(strings.Repeat("\x1b]52;c;aGVsbG8=\x07", copies)))
+	deadline := time.Now().Add(5 * time.Second)
+	for len(m.ev.ch) < cap(m.ev.ch) {
+		if time.Now().After(deadline) {
+			t.Fatal("the copies never reached the Workspace")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	within(t, 5*time.Second, "View", func() { m.View() })
+	within(t, 5*time.Second, "typing", func() { press(m, text("a")...) })
+	for i := 0; i < copies; i++ {
+		select {
+		case msg := <-m.ev.ch:
+			if c, ok := msg.(clipboardMsg); !ok || c.text != "hello" {
+				t.Fatalf("got %#v, want the copied text", msg)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("got %d copies, want all %d", i, copies)
+		}
+	}
 }
