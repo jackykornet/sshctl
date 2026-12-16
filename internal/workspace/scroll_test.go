@@ -112,3 +112,49 @@ func TestScrollStepAfterNewOutput(t *testing.T) {
 		t.Fatalf("bottom row = %q, want line 42:\n%s", got, screen(m))
 	}
 }
+
+func TestScrolledBackViewStaysOnceHistoryIsFull(t *testing.T) {
+	const limit = 20
+	m, sess, _ := paneModel(t, Options{ScrollbackLines: limit}, "")
+	r := m.sessions.runner(sess)
+	printLines(m, sess, 1, 40) // the history is full
+	if n := r.term.ScrollbackLen(); n != limit {
+		t.Fatalf("history holds %d lines, want %d", n, limit)
+	}
+	press(m, keyPrefix, text("s")[0])
+	press(m, text("kkk")...)
+	before, back := paneBody(m), r.scroll
+
+	// Identical lines, so matching the history's content cannot tell how far
+	// it moved.
+	printSame := func(n int) {
+		for range n {
+			fmt.Fprint(r.term, "tick\r\n")
+		}
+		r.activity.Store(true)
+		m.Update(redrawMsg{})
+	}
+	printSame(5)
+
+	if got := paneBody(m); strings.Join(got, "\n") != strings.Join(before, "\n") {
+		t.Fatalf("view moved:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(before, "\n"))
+	}
+	if r.scroll != back+5 {
+		t.Fatalf("scroll = %d, want %d", r.scroll, back+5)
+	}
+	if n := r.term.ScrollbackLen(); n != limit {
+		t.Fatalf("history holds %d lines, want %d", n, limit)
+	}
+
+	printSame(limit) // the lines on view are dropped
+
+	if r.scroll != limit {
+		t.Fatalf("scroll = %d, want the oldest line (%d)", r.scroll, limit)
+	}
+	if n := r.term.ScrollbackLen(); n != limit {
+		t.Fatalf("history holds %d lines, want %d", n, limit)
+	}
+	if !strings.Contains(screen(m), fmt.Sprintf("SESSION %d/%d lines back", limit, limit)) {
+		t.Fatalf("status should show the top of history:\n%s", screen(m))
+	}
+}
