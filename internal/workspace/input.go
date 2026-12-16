@@ -3,6 +3,8 @@ package workspace
 import (
 	"io"
 	"sync"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 // maxQueuedInput is how much input a Session holds for a program that is not
@@ -28,14 +30,43 @@ func newInputQueue() *inputQueue {
 	return q
 }
 
-// fill queues everything read from src until src fails or the queue closes.
+// fill queues what is read from src until src fails or the queue closes.
+// Each write into the emulator (a key, a mouse event, a reply) is queued
+// whole or dropped whole, and so is a bracketed paste, which vt writes as
+// three: its start, its text and its end. src is the emulator's io.Pipe,
+// which never returns two writes in one read but splits a write longer than
+// the buffer over several, so the rule is: a read that fills the buffer
+// continues into the next one, and a read that does not ends the write,
+// unless a paste's start has been read and its end not yet. A write whose
+// length is a multiple of the buffer therefore waits for the next one, and
+// both are queued or dropped together.
 func (q *inputQueue) fill(src io.Reader) {
 	defer q.close()
 	b := make([]byte, 32*1024)
+	var write []byte // the write being read
+	tooBig, paste := false, false
 	for {
 		n, err := src.Read(b)
-		if n > 0 && !q.push(b[:n]) {
-			return
+		if n > 0 {
+			piece := b[:n]
+			switch string(piece) {
+			case ansi.BracketedPasteStart:
+				paste = true
+			case ansi.BracketedPasteEnd:
+				paste = false
+			}
+			if !tooBig && len(write)+n > maxQueuedInput {
+				tooBig, write = true, nil
+			}
+			if !tooBig {
+				write = append(write, piece...)
+			}
+			if n < len(b) && !paste {
+				if !tooBig && !q.push(write) {
+					return
+				}
+				write, tooBig = nil, false
+			}
 		}
 		if err != nil {
 			return
