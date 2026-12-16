@@ -15,7 +15,9 @@ import (
 // runner is the live process behind a Session: a command in a pseudo-terminal
 // whose output is parsed by a vterm.
 type runner struct {
-	pty  pty.Pty
+	pty pty.Pty
+	// tty is the end of pty that output is read from and input written to.
+	tty  io.ReadWriteCloser
 	cmd  *pty.Cmd
 	term *vterm
 	// scroll is how many lines the pane is scrolled back into history.
@@ -24,13 +26,21 @@ type runner struct {
 	pushed int
 	// activity is set when the program writes output (a bell is output too)
 	// and cleared when the Workspace takes it.
-	activity  atomic.Bool
+	activity atomic.Bool
+	// input holds what the emulator sends to the program until the program
+	// reads it, so a program that stops reading never blocks the emulator.
+	input     *inputQueue
 	closeOnce sync.Once
 	ptyOnce   sync.Once
 }
 
 // closePty releases the pseudo-terminal. go-pty's Close is not safe to call concurrently.
-func (r *runner) closePty() { r.ptyOnce.Do(func() { r.pty.Close() }) }
+func (r *runner) closePty() {
+	r.ptyOnce.Do(func() {
+		r.tty.Close()
+		r.pty.Close()
+	})
+}
 
 // Messages a runner sends to the Workspace.
 type (
@@ -86,13 +96,19 @@ func startRunner(argv []string, w, h, scrollback int, sess *Session, ev *events)
 		p.Close()
 		return nil, err
 	}
-	cmd := p.Command(argv[0], argv[1:]...)
-	cmd.Env = append(os.Environ(), "TERM=xterm-256color")
-	if err := cmd.Start(); err != nil {
+	tty, err := ptyIO(p)
+	if err != nil {
 		p.Close()
 		return nil, err
 	}
-	r := &runner{pty: p, cmd: cmd}
+	cmd := p.Command(argv[0], argv[1:]...)
+	cmd.Env = append(os.Environ(), "TERM=xterm-256color")
+	if err := cmd.Start(); err != nil {
+		tty.Close()
+		p.Close()
+		return nil, err
+	}
+	r := &runner{pty: p, tty: tty, cmd: cmd}
 	r.term = newVterm(w, h, scrollback, func(text string) { ev.ch <- clipboardMsg{text} })
 
 	output := make(chan struct{})
@@ -101,7 +117,7 @@ func startRunner(argv []string, w, h, scrollback int, sess *Session, ev *events)
 		defer close(output)
 		buf := make([]byte, 32*1024)
 		for {
-			n, err := p.Read(buf)
+			n, err := tty.Read(buf)
 			if n > 0 {
 				lastRead.Store(time.Now().UnixNano())
 				r.term.Write(buf[:n])
@@ -113,7 +129,9 @@ func startRunner(argv []string, w, h, scrollback int, sess *Session, ev *events)
 			}
 		}
 	}()
-	go io.Copy(p, r.term) // keys, mouse and terminal replies -> program
+	r.input = newInputQueue()
+	go r.input.fill(r.term) // keys, mouse and terminal replies -> queue
+	go r.input.drain(tty)   // queue -> program
 	go func() {
 		err := cmd.Wait()
 		code := 0
@@ -176,5 +194,6 @@ func (r *runner) close() {
 		}
 		r.closePty()
 		r.term.Close()
+		r.input.close()
 	})
 }
