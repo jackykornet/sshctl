@@ -17,22 +17,27 @@ import (
 // emulator can be swapped without touching the rest of the Workspace.
 type vterm struct {
 	em *vt.SafeEmulator
-	// writeMu is held by Write and by Lines while it reads the scrollback.
+	// writeMu is held by Write (with its trim of the history), by Lines while
+	// it reads the scrollback, and by ScrollbackLen and HistoryPushed.
 	writeMu sync.Mutex
+	// limit is how many lines of history the pane keeps. vt is given twice as
+	// many, so Write can drop the excess itself and count it in dropped.
+	limit   int
+	dropped int
 }
 
 // newVterm creates an emulator of w×h cells. onClipboard receives text that
 // a remote program copies with OSC 52.
 func newVterm(w, h, scrollback int, onClipboard func(string)) *vterm {
 	em := vt.NewSafeEmulator(w, h)
-	em.SetScrollbackSize(scrollback)
+	em.SetScrollbackSize(2 * scrollback)
 	em.RegisterOscHandler(52, func(data []byte) bool {
 		if text, ok := parseOSC52(data); ok && onClipboard != nil {
 			onClipboard(text)
 		}
 		return true
 	})
-	return &vterm{em: em}
+	return &vterm{em: em, limit: scrollback}
 }
 
 // parseOSC52 decodes "52;<selection>;<base64>" (the "52;" may be absent).
@@ -50,11 +55,18 @@ func parseOSC52(data []byte) (string, bool) {
 	return string(b), true
 }
 
-// Write feeds program output into the emulator.
+// Write feeds program output into the emulator, then drops the history's
+// oldest lines past its limit and counts them (see HistoryPushed).
 func (t *vterm) Write(p []byte) (int, error) {
 	t.writeMu.Lock()
 	defer t.writeMu.Unlock()
-	return t.em.Write(p)
+	n, err := t.em.Write(p)
+	if excess := t.em.ScrollbackLen() - t.limit; excess > 0 {
+		t.em.SetScrollbackSize(t.limit) // keeps the newest lines
+		t.em.SetScrollbackSize(2 * t.limit)
+		t.dropped += excess
+	}
+	return n, err
 }
 
 // Read returns bytes the emulator sends to the program: encoded key presses,
@@ -98,7 +110,27 @@ func (t *vterm) SendMouse(msg tea.MouseMsg, x, y int) {
 // AltScreen reports whether a full-screen program (vim, htop) is running.
 func (t *vterm) AltScreen() bool { return t.em.IsAltScreen() }
 
-func (t *vterm) ScrollbackLen() int { return t.em.ScrollbackLen() }
+// ScrollbackLen is how many lines of history there are, at most the limit
+// newVterm was given.
+func (t *vterm) ScrollbackLen() int {
+	t.writeMu.Lock()
+	defer t.writeMu.Unlock()
+	return t.em.ScrollbackLen()
+}
+
+// HistoryPushed counts every line that ever entered the history: the lines
+// it holds plus the ones dropped from its top. Index i of the history is
+// line number HistoryPushed()-ScrollbackLen()+i in that count, so a history
+// line keeps its number as output arrives, also once the history is full,
+// and the growth of HistoryPushed between two calls is how far the lines
+// held moved up. Clearing the history (ESC [3 J) makes it go down. Lines that
+// a single Write pushes past twice the limit are dropped by vt uncounted;
+// they are older than any the history holds.
+func (t *vterm) HistoryPushed() int {
+	t.writeMu.Lock()
+	defer t.writeMu.Unlock()
+	return t.em.ScrollbackLen() + t.dropped
+}
 
 // Cursor returns the cursor position and whether it should be shown.
 func (t *vterm) Cursor() (x, y int, visible bool) {
