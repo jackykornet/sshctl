@@ -344,7 +344,9 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 }
 
 // paneKey handles a key while the terminal pane has focus: scroll mode keys,
-// the ended-Session actions, or forwarding to the live Session.
+// the ended-Session actions, or forwarding to the live Session. A key scroll
+// mode does not bind returns to the bottom and is then handled as outside it,
+// so typing while scrolled back reaches the Session.
 func (m *Model) paneKey(msg tea.KeyPressMsg) tea.Cmd {
 	s, r := m.currentRunner()
 	if s == nil {
@@ -353,8 +355,10 @@ func (m *Model) paneKey(msg tea.KeyPressMsg) tea.Cmd {
 	if m.scrolling() && r != nil {
 		if bk, ok := findKey(m.scrollKeys(), msg.String()); ok {
 			bk.run(m, msg)
+			return nil
 		}
-		return nil
+		r.scroll = 0
+		m.stopScroll()
 	}
 	if s.Ended {
 		cmd, _ := m.runBinding(inEnded, msg)
@@ -368,6 +372,8 @@ func (m *Model) paneKey(msg tea.KeyPressMsg) tea.Cmd {
 }
 
 // scrollKeys are scroll mode's keys, which act on the current tab's runner.
+// They are only keys a shell does not type, so every other key goes on to
+// the pane (ADR-0007).
 func (m *Model) scrollKeys() []boundKey {
 	_, h := m.paneSize()
 	by := func(n func(r *runner) int) action {
@@ -388,19 +394,18 @@ func (m *Model) scrollKeys() []boundKey {
 		return nil
 	}
 	return []boundKey{
-		on("up", lines(1)).as("scroll"), on("k", lines(1)),
-		on("down", lines(-1)).as("scroll"), on("j", lines(-1)),
-		on("pgup", lines(h)).as("scroll"),
-		on("pgdown", lines(-h)).as("scroll"), on("ctrl+f", lines(-h)), on("space", lines(-h)),
-		on("g", top).as("top"), on("home", top),
-		on("G", exit).as("bottom"), on("end", exit),
-		on("q", exit).as("exit"), on("esc", exit),
+		on("up", lines(1)).as("scroll"),
+		on("down", lines(-1)).as("scroll"),
+		on("pgup", lines(h)).as("page"),
+		on("pgdown", lines(-h)).as("page"),
+		on("home", top).as("top"),
+		on("end", exit).as("bottom"), on("esc", exit),
 	}
 }
 
 // scrollHints is scroll mode's hint line.
 func (m *Model) scrollHints() hintLine {
-	return hintsFor(m.scrollKeys(), "up", "down", "pgup", "pgdown", "g", "G", "q")
+	return hintsFor(m.scrollKeys(), "up", "down", "pgup", "pgdown", "home", "end")
 }
 
 func (m *Model) scrollBy(r *runner, n int) {

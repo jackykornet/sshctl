@@ -17,7 +17,7 @@
   a/e/d/C  ^B a/e/d/C  add / edit / delete connection or group / group color    
   ^B w  r/x            close tab (ended tab, tunnel row: r reconnect, x close)  
   ^B Tab               move focus between list and terminal                     
-  ^B s                 scroll back (mouse wheel also scrolls)                   
+  ^B s                 scroll back (also the mouse wheel); typing returns       
   ^B b/R               hide or show the list / refresh from ssh_config          
   ^B ^B/?              send the prefix key to the session / show this help      
   q/^C  ^B q/^C        quit                                                     

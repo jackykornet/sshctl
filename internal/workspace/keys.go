@@ -192,7 +192,7 @@ var bindings = []binding{
 			}
 			return nil
 		}, "s"), "scroll"),
-		help: "scroll back (mouse wheel also scrolls)",
+		help: "scroll back (also the mouse wheel); typing returns",
 	},
 	{
 		// Folded into one line so the help screen fits 80x24.

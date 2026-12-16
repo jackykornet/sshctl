@@ -32,17 +32,17 @@ func paneBody(m *Model) []string {
 func TestScrolledBackViewStaysAsOutputArrives(t *testing.T) {
 	tests := []struct {
 		name string
-		keys string // in scroll mode
+		keys []tea.KeyPressMsg // in scroll mode
 	}{
-		{name: "a few lines back", keys: "kkk"},
-		{name: "at the top of history", keys: "g"},
+		{name: "a few lines back", keys: []tea.KeyPressMsg{keyUp, keyUp, keyUp}},
+		{name: "at the top of history", keys: []tea.KeyPressMsg{keyHome}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			m, sess := newPaneModel(t, "")
 			printLines(m, sess, 1, 40)
 			press(m, keyPrefix, text("s")[0])
-			press(m, text(tc.keys)...)
+			press(m, tc.keys...)
 			r := m.sessions.runner(sess)
 			before, back := paneBody(m), r.scroll
 
@@ -75,7 +75,7 @@ func TestSelectionOnAScrolledBackViewCopiesWhatWasSelected(t *testing.T) {
 	m, sess := newPaneModel(t, "")
 	printLines(m, sess, 1, 40)
 	press(m, keyPrefix, text("s")[0])
-	press(m, text("g")...) // line 1 to line 10 are shown
+	press(m, keyHome) // line 1 to line 10 are shown
 	m.Update(click(29, 2, tea.MouseLeft))
 	m.Update(motion(34, 3))
 	// Output arrives before the release, and before its redraw.
@@ -91,7 +91,7 @@ func TestTopOfHistoryStaysWhenOutputArrivesBeforeTheNextDraw(t *testing.T) {
 	m, sess := newPaneModel(t, "")
 	printLines(m, sess, 1, 40)
 	press(m, keyPrefix, text("s")[0])
-	press(m, text("g")...)
+	press(m, keyHome)
 	fmt.Fprint(m.sessions.runner(sess).term, "line 41\r\n") // no Update follows
 	if got := paneBody(m)[0]; got != "line 1" {
 		t.Fatalf("top row = %q, want line 1:\n%s", got, screen(m))
@@ -103,8 +103,8 @@ func TestScrollStepAfterNewOutput(t *testing.T) {
 	printLines(m, sess, 1, 40)
 	press(m, keyPrefix, text("s")[0])
 	r := m.sessions.runner(sess)
-	fmt.Fprint(r.term, "line 41\r\nline 42\r\n") // arrives before k
-	press(m, text("k")...)
+	fmt.Fprint(r.term, "line 41\r\nline 42\r\n") // arrives before ↑
+	press(m, keyUp)
 	if r.scroll != 1 {
 		t.Fatalf("scroll = %d after one step back, want 1", r.scroll)
 	}
