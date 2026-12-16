@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -116,16 +115,19 @@ func TestEndAndEscLeaveScrollModeWithoutReachingTheSession(t *testing.T) {
 }
 
 func TestPrefixCommandWorksWhileScrolledBack(t *testing.T) {
-	m, _, in := scrolledPane(t)
+	m, r, in := scrolledPane(t)
 	press(m, keyPrefix, keyTab)
 	if m.focus != focusList {
 		t.Fatal("prefix Tab should move focus to the list while scrolled back")
 	}
-	time.Sleep(50 * time.Millisecond)
+	// The emulator sends its input in order, so once a marker sent after
+	// prefix Tab arrives, anything prefix Tab sent would have arrived first.
+	r.term.SendKey(tea.KeyPressMsg{Code: 'z', Text: "z"})
+	in.waitFor(t, "z")
 	in.mu.Lock()
 	defer in.mu.Unlock()
-	if got := in.buf.String(); got != "" {
-		t.Fatalf("a prefixed command reached the Session: %q", got)
+	if got := in.buf.String(); got != "z" {
+		t.Fatalf("a prefixed command reached the Session: %q", strings.TrimSuffix(got, "z"))
 	}
 }
 
