@@ -599,9 +599,12 @@ func (m *Model) renderPane(w int, f frameLayout) []string {
 	case r != nil:
 		body = r.term.Lines(r.scroll)
 	}
-	sel := m.mode.sel
+	sel, top := m.mode.sel, 0
 	if sel != nil && !sel.shownIn(s, r) {
 		sel = nil
+	}
+	if sel != nil {
+		top = r.term.ViewTop(r.scroll)
 	}
 	for y, l := range body {
 		if len(lines) >= h {
@@ -609,7 +612,7 @@ func (m *Model) renderPane(w int, f frameLayout) []string {
 		}
 		l = fit(l, w)
 		if sel != nil {
-			if x0, x1, ok := sel.span(y, w); ok {
+			if x0, x1, ok := sel.span(top+y, w); ok {
 				l = highlight(l, x0, x1, w)
 			}
 		}

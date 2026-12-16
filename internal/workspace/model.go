@@ -240,6 +240,8 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 	case endpointMsg:
 		m.endpoints[msg.alias] = endpoint{done: true, text: msg.text}
 		return m.ev.listen()
+	case autoScrollMsg:
+		return m.autoScroll(msg)
 	case updateCheckedMsg:
 		m.updateChecked(msg)
 		return m.ev.listen()
@@ -256,10 +258,10 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 }
 
 // takeActivity marks the Sessions that wrote output since the last call, and
-// clears the selection when its Session's output changed under it.
+// clears the selection when its Session's output changed the text under it.
 func (m *Model) takeActivity() {
 	if sel := m.mode.sel; sel != nil {
-		if r := m.sessions.runner(sel.sess); r != nil && r.activity.Load() {
+		if r := m.sessions.runner(sel.sess); r != nil && r.activity.Load() && !sel.holds(r.term) {
 			m.clearSelection()
 		}
 	}
@@ -267,22 +269,9 @@ func (m *Model) takeActivity() {
 }
 
 // keepViews keeps every scrolled-back view on the history lines it shows as
-// output arrives (see runner.keepView), and the selection on such a view
-// with it.
-func (m *Model) keepViews() {
-	var r *runner
-	before := 0
-	sel := m.mode.sel
-	if sel != nil {
-		if r = m.sessions.runner(sel.sess); r != nil {
-			before = r.scroll
-		}
-	}
-	m.sessions.keepViews()
-	if r != nil {
-		sel.scroll += r.scroll - before
-	}
-}
+// output arrives (see runner.keepView). A selection is on line numbers, so
+// it moves with them.
+func (m *Model) keepViews() { m.sessions.keepViews() }
 
 // currentRunner returns the process behind the Active connection's current tab.
 func (m *Model) currentRunner() (*Session, *runner) {

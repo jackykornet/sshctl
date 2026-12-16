@@ -9,6 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/vt"
 )
 
@@ -24,6 +25,9 @@ type vterm struct {
 	// many, so Write can drop the excess itself and count it in dropped.
 	limit   int
 	dropped int
+	// erased counts the times the program erased the whole display (ESC [2J,
+	// ESC [3J); see Erased.
+	erased int
 }
 
 // newVterm creates an emulator of w×h cells. onClipboard receives text that
@@ -37,7 +41,16 @@ func newVterm(w, h, scrollback int, onClipboard func(string)) *vterm {
 		}
 		return true
 	})
-	return &vterm{em: em, limit: scrollback}
+	t := &vterm{em: em, limit: scrollback}
+	// Runs before vt's own handler, which it leaves to do the erasing. It is
+	// called from em.Write, under writeMu.
+	em.RegisterCsiHandler('J', func(params ansi.Params) bool {
+		if n, _, _ := params.Param(0, 0); n == 2 || n == 3 {
+			t.erased++
+		}
+		return false
+	})
+	return t
 }
 
 // parseOSC52 decodes "52;<selection>;<base64>" (the "52;" may be absent).
@@ -132,19 +145,47 @@ func (t *vterm) HistoryPushed() int {
 	return t.em.ScrollbackLen() + t.dropped
 }
 
+// Erased counts the times the program erased the whole display. vt moves
+// only the screen's non-blank lines to the history then, so line numbers
+// (see ViewTop) from before an erase no longer name the same lines.
+func (t *vterm) Erased() int {
+	t.writeMu.Lock()
+	defer t.writeMu.Unlock()
+	return t.erased
+}
+
 // Cursor returns the cursor position and whether it should be shown.
 func (t *vterm) Cursor() (x, y int, visible bool) {
 	p := t.em.CursorPosition()
 	return p.X, p.Y, !t.em.CursorHidden()
 }
 
+// ViewTop returns the line number (see HistoryPushed) of the first row the
+// view Lines(scroll) shows. Row y of that view is line ViewTop(scroll)+y:
+// history line i is HistoryPushed()-ScrollbackLen()+i, and screen row y is
+// HistoryPushed()+y.
+func (t *vterm) ViewTop(scroll int) int {
+	t.writeMu.Lock()
+	defer t.writeMu.Unlock()
+	n := t.em.ScrollbackLen()
+	return n + t.dropped - max(0, min(scroll, n))
+}
+
+// FirstLine returns the line number of the oldest line the history holds.
+func (t *vterm) FirstLine() int {
+	t.writeMu.Lock()
+	defer t.writeMu.Unlock()
+	return t.dropped
+}
+
 // Text returns the plain text of every cell from from to to (inclusive, in
-// reading order) as Lines(scroll) shows them. Each row's trailing blanks are
-// trimmed and rows are joined with newlines. vt does not record which rows
-// were wrapped, so a wrapped line is split too.
-func (t *vterm) Text(scroll int, from, to pos) string {
+// reading order), whose rows are line numbers (see ViewTop). Each row's
+// trailing blanks are trimmed and rows are joined with newlines. vt does not
+// record which rows were wrapped, so a wrapped line is split too.
+func (t *vterm) Text(from, to pos) string {
+	t.writeMu.Lock()
+	defer t.writeMu.Unlock()
 	w, _ := t.Size()
-	cell := t.viewCells(scroll)
 	rows := make([]string, 0, to.y-from.y+1)
 	for y := from.y; y <= to.y; y++ {
 		x0, x1 := 0, w-1
@@ -156,7 +197,7 @@ func (t *vterm) Text(scroll int, from, to pos) string {
 		}
 		var b strings.Builder
 		for x := x0; x <= x1; x++ {
-			c := cell(x, y)
+			c := t.cellAt(x, y)
 			switch {
 			case c == nil:
 				b.WriteByte(' ') // past the end of a history line
@@ -171,29 +212,32 @@ func (t *vterm) Text(scroll int, from, to pos) string {
 	return strings.Join(rows, "\n")
 }
 
-// viewCells returns the cell at x, y of the view Lines(scroll) shows, or nil
-// past the end of a history line.
-func (t *vterm) viewCells(scroll int) func(x, y int) *uv.Cell {
-	n := t.em.ScrollbackLen()
-	scroll = max(0, min(scroll, n))
-	return func(x, y int) *uv.Cell {
-		if y < scroll {
-			return t.em.ScrollbackCellAt(x, n-scroll+y)
-		}
-		return t.em.CellAt(x, y-scroll)
+// cellAt returns the cell at column x of line number y (see ViewTop), or nil
+// past the end of a history line and for a line the history no longer holds.
+// The caller holds writeMu.
+func (t *vterm) cellAt(x, y int) *uv.Cell {
+	pushed := t.em.ScrollbackLen() + t.dropped
+	if y >= pushed {
+		return t.em.CellAt(x, y-pushed)
 	}
+	if y < t.dropped {
+		return nil
+	}
+	return t.em.ScrollbackCellAt(x, y-t.dropped)
 }
 
 // wordDelimiters end a word for Word, as blanks do. Characters common in
 // hosts, paths and URLs (@ : / . - ~) are part of a word.
 const wordDelimiters = "\"'`()[]{}<>,;|"
 
-// Word returns the first and last cell of the word at at, in the view
-// Lines(scroll) shows, and false when at is not on a word. A word is a run of
-// cells on one row that are neither blank nor in wordDelimiters.
-func (t *vterm) Word(scroll int, at pos) (from, to pos, ok bool) {
+// Word returns the first and last cell of the word at at, whose row is a
+// line number (see ViewTop), and false when at is not on a word. A word is a
+// run of cells on one row that are neither blank nor in wordDelimiters.
+func (t *vterm) Word(at pos) (from, to pos, ok bool) {
+	t.writeMu.Lock()
+	defer t.writeMu.Unlock()
 	w, _ := t.Size()
-	cell := t.viewCells(scroll)
+	cell := t.cellAt
 	// inWord reports whether x is part of a word; the second column of a wide
 	// character goes with the first.
 	inWord := func(x int) bool {

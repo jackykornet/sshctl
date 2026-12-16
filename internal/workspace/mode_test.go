@@ -105,10 +105,17 @@ func TestModeChanges(t *testing.T) {
 			{msg: click(2, 1, tea.MouseLeft), want: "drag over list"},
 			{msg: release(2, 1), want: "list"},
 		}},
-		{"select: the wheel ends it", []modeStep{
+		{"select: the wheel scrolls under it", []modeStep{
 			{msg: click(29, 2, tea.MouseLeft), want: "select over list"},
 			{msg: release(33, 3), want: "select over list"},
-			{msg: wheel(tea.MouseWheelUp), want: "scroll"},
+			{msg: wheel(tea.MouseWheelUp), want: "select over scroll"},
+			keyStep("up", "scroll"),
+		}},
+		{"select: the wheel during a drag scrolls under it", []modeStep{
+			{msg: click(29, 2, tea.MouseLeft), want: "select over list"},
+			{msg: wheel(tea.MouseWheelUp), want: "select over scroll"},
+			{msg: release(33, 3), want: "select over scroll"},
+			keyStep("x", "list"),
 		}},
 		{"select: in scroll mode returns to it", []modeStep{
 			{msg: wheel(tea.MouseWheelUp), want: "scroll"},
