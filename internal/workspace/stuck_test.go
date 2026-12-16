@@ -42,6 +42,12 @@ func closeStuckTab(t *testing.T, m *Model) {
 
 func TestSessionThatStopsReadingInputDoesNotFreezeWorkspace(t *testing.T) {
 	// The program never reads its input, so the pseudo-terminal fills up.
+	// On Windows conhost may go on reading the ConPTY's input into its own
+	// console buffer whether or not ping reads it, so the input side might
+	// never fill there and this variant might not freeze even without the
+	// input queue. It still checks the rest on Windows: input to a program
+	// that ignores it returns at once, and prefix w closes the tab and ends
+	// the process through the ConPTY's Close (see ptyIO).
 	m, _ := newSessionModel(t, script{
 		sh:  `stty raw -echo; echo stuck; sleep 30`,
 		cmd: `echo stuck& ping -n 30 127.0.0.1 >nul`,
