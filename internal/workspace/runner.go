@@ -71,6 +71,11 @@ func (e *events) notifyRedraw() {
 	}
 }
 
+// clipboard hands text a program copied with OSC 52 to the Workspace. It
+// blocks while the channel is full, so the caller must not hold a lock the
+// Workspace takes.
+func (e *events) clipboard(text string) { e.ch <- clipboardMsg{text} }
+
 // listen waits for the next runner message.
 func (e *events) listen() tea.Cmd {
 	return func() tea.Msg {
@@ -109,7 +114,7 @@ func startRunner(argv []string, w, h, scrollback int, sess *Session, ev *events)
 		return nil, err
 	}
 	r := &runner{pty: p, tty: tty, cmd: cmd}
-	r.term = newVterm(w, h, scrollback, func(text string) { ev.ch <- clipboardMsg{text} })
+	r.term = newVterm(w, h, scrollback, ev.clipboard)
 
 	output := make(chan struct{})
 	var lastRead atomic.Int64
@@ -177,6 +182,10 @@ func (r *runner) keepView() {
 	r.scroll = min(r.scroll, r.term.ScrollbackLen())
 	r.pushed = pushed
 }
+
+// line turns p, whose row is counted from the top of the pane as it is
+// scrolled now, into a cell whose row is a line number (see vterm.ViewTop).
+func (r *runner) line(p pos) pos { return pos{p.x, r.term.ViewTop(r.scroll) + p.y} }
 
 func (r *runner) resize(w, h int) {
 	if cw, ch := r.term.Size(); cw == w && ch == h {

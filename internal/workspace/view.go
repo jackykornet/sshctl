@@ -590,6 +590,7 @@ func (m *Model) renderPane(w int, f frameLayout) []string {
 	lines = append(lines, bar)
 	top := len(lines)
 	var body []string
+	viewTop := 0 // the line number of body's first row, for a selection
 	s, r := m.currentRunner()
 	switch {
 	case s == nil && m.st.Filter() == "" && m.st.NoConnections():
@@ -597,14 +598,11 @@ func (m *Model) renderPane(w int, f frameLayout) []string {
 	case s == nil:
 		body = []string{"", "  " + dimStyle.Render("Select a connection and press Enter.")}
 	case r != nil:
-		body = r.term.Lines(r.scroll)
+		body, viewTop = r.term.View(r.scroll)
 	}
-	sel, top := m.mode.sel, 0
+	sel := m.mode.sel
 	if sel != nil && !sel.shownIn(s, r) {
 		sel = nil
-	}
-	if sel != nil {
-		top = r.term.ViewTop(r.scroll)
 	}
 	for y, l := range body {
 		if len(lines) >= h {
@@ -612,7 +610,7 @@ func (m *Model) renderPane(w int, f frameLayout) []string {
 		}
 		l = fit(l, w)
 		if sel != nil {
-			if x0, x1, ok := sel.span(top+y, w); ok {
+			if x0, x1, ok := sel.span(viewTop+y, w); ok {
 				l = highlight(l, x0, x1, w)
 			}
 		}

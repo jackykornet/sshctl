@@ -12,9 +12,12 @@ import (
 )
 
 // ptyIO returns the end of p a runner reads output from and writes input to.
-// On Unix it is a non-blocking duplicate of the master, so closing it ends a
-// read or write still waiting on the program: go-pty's own master blocks, and
-// a write to a program that stopped reading would never return.
+// On Unix it is a duplicate of the master, made non-blocking so that Go's
+// poller waits on it and closing it ends a read or write still waiting on the
+// program; a blocking write to a program that stopped reading would never
+// return. O_NONBLOCK belongs to the open file, which the duplicate shares, so
+// go-pty's master turns non-blocking too: the runner reads and writes only
+// through the duplicate, and uses p itself just to resize and close it.
 func ptyIO(p pty.Pty) (io.ReadWriteCloser, error) {
 	up, ok := p.(pty.UnixPty)
 	if !ok {

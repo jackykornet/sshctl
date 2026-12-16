@@ -1,8 +1,11 @@
 package workspace
 
 import (
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 // newTestTerm returns a 10×3 emulator that has been sent out.
@@ -102,5 +105,33 @@ func TestTermWord(t *testing.T) {
 				t.Errorf("Word = %v, %v, %v; want %v, %v, %v", from, to, ok, tc.from, tc.to, tc.ok)
 			}
 		})
+	}
+}
+
+func TestTermViewTopIsTheLineItsViewStartsWith(t *testing.T) {
+	// Line k of the output reads k, so a view's first row names its line.
+	term := newVterm(20, 5, 100, nil)
+	for k := 0; k < 20; k++ {
+		term.Write([]byte(strconv.Itoa(k) + "\r\n"))
+	}
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for k := 20; ; k++ {
+			select {
+			case <-stop:
+				return
+			default:
+				term.Write([]byte(strconv.Itoa(k) + "\r\n"))
+			}
+		}
+	}()
+	defer func() { close(stop); <-done }()
+	for i := 0; i < 2000; i++ {
+		lines, top := term.View(3)
+		if got := strings.TrimSpace(ansi.Strip(lines[0])); got != strconv.Itoa(top) {
+			t.Fatalf("the view starts with line %s, but its top is %d", got, top)
+		}
 	}
 }

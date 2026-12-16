@@ -18,30 +18,36 @@ import (
 // emulator can be swapped without touching the rest of the Workspace.
 type vterm struct {
 	em *vt.SafeEmulator
-	// writeMu is held by Write (with its trim of the history), by Lines while
-	// it reads the scrollback, and by ScrollbackLen and HistoryPushed.
+	// writeMu is held by Write (with its trim of the history) and by every
+	// method that reads the history or its line numbers.
 	writeMu sync.Mutex
 	// limit is how many lines of history the pane keeps. vt is given twice as
 	// many, so Write can drop the excess itself and count it in dropped.
 	limit   int
 	dropped int
 	// erased counts the times the program erased the whole display (ESC [2J,
-	// ESC [3J); see Erased.
+	// ESC [3J); see mark.
 	erased int
+	// copied holds the texts the program copied with OSC 52 during the
+	// current Write, which hands them to onClipboard once writeMu is released.
+	copied      []string
+	onClipboard func(string)
 }
 
 // newVterm creates an emulator of w×h cells. onClipboard receives text that
-// a remote program copies with OSC 52.
+// a remote program copies with OSC 52, from Write with no lock held, so it
+// may block until the Workspace takes it.
 func newVterm(w, h, scrollback int, onClipboard func(string)) *vterm {
 	em := vt.NewSafeEmulator(w, h)
 	em.SetScrollbackSize(2 * scrollback)
+	t := &vterm{em: em, limit: scrollback, onClipboard: onClipboard}
+	// Called from em.Write, under writeMu.
 	em.RegisterOscHandler(52, func(data []byte) bool {
 		if text, ok := parseOSC52(data); ok && onClipboard != nil {
-			onClipboard(text)
+			t.copied = append(t.copied, text)
 		}
 		return true
 	})
-	t := &vterm{em: em, limit: scrollback}
 	// Runs before vt's own handler, which it leaves to do the erasing. It is
 	// called from em.Write, under writeMu.
 	em.RegisterCsiHandler('J', func(params ansi.Params) bool {
@@ -69,15 +75,22 @@ func parseOSC52(data []byte) (string, bool) {
 }
 
 // Write feeds program output into the emulator, then drops the history's
-// oldest lines past its limit and counts them (see HistoryPushed).
+// oldest lines past its limit and counts them (see HistoryPushed). Last it
+// hands what the output copied to onClipboard, after releasing writeMu: the
+// Workspace takes writeMu to draw, so it must be free while that blocks.
 func (t *vterm) Write(p []byte) (int, error) {
 	t.writeMu.Lock()
-	defer t.writeMu.Unlock()
 	n, err := t.em.Write(p)
 	if excess := t.em.ScrollbackLen() - t.limit; excess > 0 {
 		t.em.SetScrollbackSize(t.limit) // keeps the newest lines
 		t.em.SetScrollbackSize(2 * t.limit)
 		t.dropped += excess
+	}
+	copied := t.copied
+	t.copied = nil
+	t.writeMu.Unlock()
+	for _, text := range copied {
+		t.onClipboard(text)
 	}
 	return n, err
 }
@@ -145,15 +158,6 @@ func (t *vterm) HistoryPushed() int {
 	return t.em.ScrollbackLen() + t.dropped
 }
 
-// Erased counts the times the program erased the whole display. vt moves
-// only the screen's non-blank lines to the history then, so line numbers
-// (see ViewTop) from before an erase no longer name the same lines.
-func (t *vterm) Erased() int {
-	t.writeMu.Lock()
-	defer t.writeMu.Unlock()
-	return t.erased
-}
-
 // Cursor returns the cursor position and whether it should be shown.
 func (t *vterm) Cursor() (x, y int, visible bool) {
 	p := t.em.CursorPosition()
@@ -161,7 +165,7 @@ func (t *vterm) Cursor() (x, y int, visible bool) {
 }
 
 // ViewTop returns the line number (see HistoryPushed) of the first row the
-// view Lines(scroll) shows. Row y of that view is line ViewTop(scroll)+y:
+// view View(scroll) shows. Row y of that view is line ViewTop(scroll)+y:
 // history line i is HistoryPushed()-ScrollbackLen()+i, and screen row y is
 // HistoryPushed()+y.
 func (t *vterm) ViewTop(scroll int) int {
@@ -171,13 +175,6 @@ func (t *vterm) ViewTop(scroll int) int {
 	return n + t.dropped - max(0, min(scroll, n))
 }
 
-// FirstLine returns the line number of the oldest line the history holds.
-func (t *vterm) FirstLine() int {
-	t.writeMu.Lock()
-	defer t.writeMu.Unlock()
-	return t.dropped
-}
-
 // Text returns the plain text of every cell from from to to (inclusive, in
 // reading order), whose rows are line numbers (see ViewTop). Each row's
 // trailing blanks are trimmed and rows are joined with newlines. vt does not
@@ -185,6 +182,11 @@ func (t *vterm) FirstLine() int {
 func (t *vterm) Text(from, to pos) string {
 	t.writeMu.Lock()
 	defer t.writeMu.Unlock()
+	return t.text(from, to)
+}
+
+// text is Text for a caller that holds writeMu.
+func (t *vterm) text(from, to pos) string {
 	w, _ := t.Size()
 	rows := make([]string, 0, to.y-from.y+1)
 	for y := from.y; y <= to.y; y++ {
@@ -210,6 +212,50 @@ func (t *vterm) Text(from, to pos) string {
 		rows = append(rows, strings.TrimRight(b.String(), " "))
 	}
 	return strings.Join(rows, "\n")
+}
+
+// mark is the text from one cell to another (see Text) at one moment, with
+// what tells whether output since has moved or erased it; see holds.
+type mark struct {
+	text string
+	// y is the line number of the text's first row.
+	y int
+	// pushed is HistoryPushed then, first the line number of the oldest line
+	// the history held, and erased how many times the program had erased the
+	// whole display.
+	pushed, first, erased int
+}
+
+// Mark returns the mark of the cells from from to to, whose rows are line
+// numbers (see ViewTop), taken under one lock.
+func (t *vterm) Mark(from, to pos) mark {
+	t.writeMu.Lock()
+	defer t.writeMu.Unlock()
+	return mark{
+		text:   t.text(from, to),
+		y:      from.y,
+		pushed: t.em.ScrollbackLen() + t.dropped,
+		first:  t.dropped,
+		erased: t.erased,
+	}
+}
+
+// holds reports whether now, a later mark of the same cells, still has the
+// text of was: output that only appends keeps it, while erasing the display
+// (vt moves only its non-blank lines to the history, so line numbers from
+// before no longer name the same lines), clearing the history or the text's
+// lines leaving the history do not.
+func (was mark) holds(now mark) bool {
+	if now.erased != was.erased || now.pushed < was.pushed || was.y < now.first {
+		return false
+	}
+	before, after := strings.Split(was.text, "\n"), strings.Split(now.text, "\n")
+	for i := range before {
+		if !strings.HasPrefix(after[i], before[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 // cellAt returns the cell at column x of line number y (see ViewTop), or nil
@@ -266,30 +312,33 @@ func (t *vterm) Word(at pos) (from, to pos, ok bool) {
 	return from, to, true
 }
 
-// Lines renders the screen as styled lines. With scroll > 0 the view moves
-// that many lines back into the scrollback.
-func (t *vterm) Lines(scroll int) []string {
+// View renders the pane scrolled back scroll lines into the history as
+// styled lines, and returns the line number of its first row (see ViewTop),
+// both taken at one moment, so output arriving meanwhile cannot shift one
+// against the other.
+func (t *vterm) View(scroll int) (lines []string, top int) {
+	// SafeEmulator locks only its own methods; the *Scrollback it returns is
+	// read unlocked, so hold writeMu to keep the runner's Write out meanwhile.
+	t.writeMu.Lock()
+	defer t.writeMu.Unlock()
 	screen := strings.Split(t.em.Render(), "\n")
 	_, h := t.Size()
 	if len(screen) > h {
 		screen = screen[:h]
 	}
-	if scroll <= 0 {
-		return screen
-	}
-	// SafeEmulator locks only its own methods; the *Scrollback it returns is
-	// read unlocked, so hold writeMu to keep the runner's Write out meanwhile.
-	t.writeMu.Lock()
 	sb := t.em.Scrollback()
 	n := sb.Len()
-	scroll = min(scroll, n)
-	lines := make([]string, 0, h)
+	scroll = max(0, min(scroll, n))
+	top = n + t.dropped - scroll
+	if scroll == 0 {
+		return screen, top
+	}
+	lines = make([]string, 0, h)
 	for i := n - scroll; i < n && len(lines) < h; i++ {
 		lines = append(lines, sb.Line(i).Render())
 	}
-	t.writeMu.Unlock()
 	for i := 0; len(lines) < h && i < len(screen); i++ {
 		lines = append(lines, screen[i])
 	}
-	return lines
+	return lines, top
 }
