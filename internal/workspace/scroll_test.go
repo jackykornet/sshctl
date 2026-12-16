@@ -122,7 +122,7 @@ func TestScrolledBackViewStaysOnceHistoryIsFull(t *testing.T) {
 		t.Fatalf("history holds %d lines, want %d", n, limit)
 	}
 	press(m, keyPrefix, text("s")[0])
-	press(m, text("kkk")...)
+	press(m, keyUp, keyUp, keyUp)
 	before, back := paneBody(m), r.scroll
 
 	// Identical lines, so matching the history's content cannot tell how far
