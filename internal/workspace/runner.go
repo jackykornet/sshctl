@@ -183,6 +183,10 @@ func (r *runner) keepView() {
 	r.pushed = pushed
 }
 
+// line turns p, whose row is counted from the top of the pane as it is
+// scrolled now, into a cell whose row is a line number (see vterm.ViewTop).
+func (r *runner) line(p pos) pos { return pos{p.x, r.term.ViewTop(r.scroll) + p.y} }
+
 func (r *runner) resize(w, h int) {
 	if cw, ch := r.term.Size(); cw == w && ch == h {
 		return

@@ -26,7 +26,7 @@ type vterm struct {
 	limit   int
 	dropped int
 	// erased counts the times the program erased the whole display (ESC [2J,
-	// ESC [3J); see Erased.
+	// ESC [3J); see mark.
 	erased int
 	// copied holds the texts the program copied with OSC 52 during the
 	// current Write, which hands them to onClipboard once writeMu is released.
@@ -158,15 +158,6 @@ func (t *vterm) HistoryPushed() int {
 	return t.em.ScrollbackLen() + t.dropped
 }
 
-// Erased counts the times the program erased the whole display. vt moves
-// only the screen's non-blank lines to the history then, so line numbers
-// (see ViewTop) from before an erase no longer name the same lines.
-func (t *vterm) Erased() int {
-	t.writeMu.Lock()
-	defer t.writeMu.Unlock()
-	return t.erased
-}
-
 // Cursor returns the cursor position and whether it should be shown.
 func (t *vterm) Cursor() (x, y int, visible bool) {
 	p := t.em.CursorPosition()
@@ -184,13 +175,6 @@ func (t *vterm) ViewTop(scroll int) int {
 	return n + t.dropped - max(0, min(scroll, n))
 }
 
-// FirstLine returns the line number of the oldest line the history holds.
-func (t *vterm) FirstLine() int {
-	t.writeMu.Lock()
-	defer t.writeMu.Unlock()
-	return t.dropped
-}
-
 // Text returns the plain text of every cell from from to to (inclusive, in
 // reading order), whose rows are line numbers (see ViewTop). Each row's
 // trailing blanks are trimmed and rows are joined with newlines. vt does not
@@ -198,6 +182,11 @@ func (t *vterm) FirstLine() int {
 func (t *vterm) Text(from, to pos) string {
 	t.writeMu.Lock()
 	defer t.writeMu.Unlock()
+	return t.text(from, to)
+}
+
+// text is Text for a caller that holds writeMu.
+func (t *vterm) text(from, to pos) string {
 	w, _ := t.Size()
 	rows := make([]string, 0, to.y-from.y+1)
 	for y := from.y; y <= to.y; y++ {
@@ -223,6 +212,50 @@ func (t *vterm) Text(from, to pos) string {
 		rows = append(rows, strings.TrimRight(b.String(), " "))
 	}
 	return strings.Join(rows, "\n")
+}
+
+// mark is the text from one cell to another (see Text) at one moment, with
+// what tells whether output since has moved or erased it; see holds.
+type mark struct {
+	text string
+	// y is the line number of the text's first row.
+	y int
+	// pushed is HistoryPushed then, first the line number of the oldest line
+	// the history held, and erased how many times the program had erased the
+	// whole display.
+	pushed, first, erased int
+}
+
+// Mark returns the mark of the cells from from to to, whose rows are line
+// numbers (see ViewTop), taken under one lock.
+func (t *vterm) Mark(from, to pos) mark {
+	t.writeMu.Lock()
+	defer t.writeMu.Unlock()
+	return mark{
+		text:   t.text(from, to),
+		y:      from.y,
+		pushed: t.em.ScrollbackLen() + t.dropped,
+		first:  t.dropped,
+		erased: t.erased,
+	}
+}
+
+// holds reports whether now, a later mark of the same cells, still has the
+// text of was: output that only appends keeps it, while erasing the display
+// (vt moves only its non-blank lines to the history, so line numbers from
+// before no longer name the same lines), clearing the history or the text's
+// lines leaving the history do not.
+func (was mark) holds(now mark) bool {
+	if now.erased != was.erased || now.pushed < was.pushed || was.y < now.first {
+		return false
+	}
+	before, after := strings.Split(was.text, "\n"), strings.Split(now.text, "\n")
+	for i := range before {
+		if !strings.HasPrefix(after[i], before[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 // cellAt returns the cell at column x of line number y (see ViewTop), or nil

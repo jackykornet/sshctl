@@ -51,12 +51,7 @@ func (m *Model) mouse(msg tea.MouseMsg) tea.Cmd {
 			return m.dragSelection(mm)
 		case tea.MouseWheelMsg:
 			if r := m.sessions.runner(sel.sess); r != nil {
-				switch mm.Button {
-				case tea.MouseWheelUp:
-					m.scrollBy(r, wheelLines)
-				case tea.MouseWheelDown:
-					m.scrollBy(r, -wheelLines)
-				}
+				m.wheel(r, mm.Button)
 			}
 			return m.dragSelection(mm)
 		case tea.MouseReleaseMsg:
@@ -110,12 +105,7 @@ func (m *Model) mouse(msg tea.MouseMsg) tea.Cmd {
 	}
 	switch msg.(type) {
 	case tea.MouseWheelMsg:
-		switch mm.Button {
-		case tea.MouseWheelUp:
-			m.scrollBy(r, wheelLines)
-		case tea.MouseWheelDown:
-			m.scrollBy(r, -wheelLines)
-		}
+		m.wheel(r, mm.Button)
 	case tea.MouseClickMsg:
 		switch {
 		case mm.Button == tea.MouseLeft:
@@ -125,7 +115,7 @@ func (m *Model) mouse(msg tea.MouseMsg) tea.Cmd {
 			if m.doubleClick(s, p) {
 				return m.selectWord(s, r, p)
 			}
-			p.y += r.term.ViewTop(r.scroll)
+			p = r.line(p)
 			sel := &selection{sess: s, anchor: p, head: p, dragging: true, pointer: mm}
 			sel.remember(r.term)
 			m.setMode(mode{kind: modeSelect, sel: sel})
@@ -167,6 +157,16 @@ func (m *Model) panePos(mm tea.Mouse) pos {
 	return pos{
 		x: max(0, min(mm.X-m.paneOffset(), w-1)),
 		y: max(0, min(mm.Y-m.frame().bodyTop, h-1)),
+	}
+}
+
+// wheel scrolls r's history a few lines for a turn of the mouse wheel.
+func (m *Model) wheel(r *runner, b tea.MouseButton) {
+	switch b {
+	case tea.MouseWheelUp:
+		m.scrollBy(r, wheelLines)
+	case tea.MouseWheelDown:
+		m.scrollBy(r, -wheelLines)
 	}
 }
 
@@ -236,8 +236,7 @@ func (m *Model) extendSelection() {
 	if r == nil {
 		return
 	}
-	p := m.panePos(sel.pointer)
-	sel.head = pos{p.x, r.term.ViewTop(r.scroll) + p.y}
+	sel.head = r.line(m.panePos(sel.pointer))
 	sel.remember(r.term)
 }
 
@@ -258,8 +257,7 @@ func (m *Model) doubleClick(sess *Session, p pos) bool {
 // selectWord selects the word at p in sess's pane, whose runner is r, and
 // copies it. Off a word it selects nothing.
 func (m *Model) selectWord(sess *Session, r *runner, p pos) tea.Cmd {
-	p.y += r.term.ViewTop(r.scroll)
-	from, to, ok := r.term.Word(p)
+	from, to, ok := r.term.Word(r.line(p))
 	if !ok {
 		m.clearSelection()
 		return nil
