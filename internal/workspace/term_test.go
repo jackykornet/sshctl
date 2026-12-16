@@ -64,7 +64,10 @@ func TestTermText(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			term := newTestTerm(t, tc.out)
-			if got := term.Text(tc.scroll, tc.from, tc.to); got != tc.want {
+			// The rows are counted from the top of the view; Text takes line numbers.
+			top := term.ViewTop(tc.scroll)
+			from, to := pos{tc.from.x, top + tc.from.y}, pos{tc.to.x, top + tc.to.y}
+			if got := term.Text(from, to); got != tc.want {
 				t.Errorf("Text = %q, want %q", got, tc.want)
 			}
 		})
@@ -91,7 +94,10 @@ func TestTermWord(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			term := newTestTerm(t, tc.out)
-			from, to, ok := term.Word(tc.scroll, tc.at)
+			// The rows are counted from the top of the view; Word takes line numbers.
+			top := term.ViewTop(tc.scroll)
+			from, to, ok := term.Word(pos{tc.at.x, top + tc.at.y})
+			from.y, to.y = from.y-top, to.y-top
 			if ok != tc.ok || ok && (from != tc.from || to != tc.to) {
 				t.Errorf("Word = %v, %v, %v; want %v, %v, %v", from, to, ok, tc.from, tc.to, tc.ok)
 			}
