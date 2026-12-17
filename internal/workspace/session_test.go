@@ -143,13 +143,13 @@ func TestScrollback(t *testing.T) {
 		t.Fatal("line 1 should have scrolled off")
 	}
 	press(m, keyPrefix, text("s")[0])
-	press(m, text("g")...)
+	press(m, keyHome)
 	if !m.scrolling() || !strings.Contains(screen(m), "line 1 ") {
-		t.Fatalf("g in scroll mode should show the top of history:\n%s", screen(m))
+		t.Fatalf("Home in scroll mode should show the top of history:\n%s", screen(m))
 	}
-	press(m, text("q")...)
+	press(m, keyEnd)
 	if m.scrolling() {
-		t.Fatal("q leaves scroll mode")
+		t.Fatal("End leaves scroll mode")
 	}
 }
 

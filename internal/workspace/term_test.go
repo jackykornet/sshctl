@@ -1,8 +1,11 @@
 package workspace
 
 import (
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 // newTestTerm returns a 10×3 emulator that has been sent out.
@@ -64,7 +67,10 @@ func TestTermText(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			term := newTestTerm(t, tc.out)
-			if got := term.Text(tc.scroll, tc.from, tc.to); got != tc.want {
+			// The rows are counted from the top of the view; Text takes line numbers.
+			top := term.ViewTop(tc.scroll)
+			from, to := pos{tc.from.x, top + tc.from.y}, pos{tc.to.x, top + tc.to.y}
+			if got := term.Text(from, to); got != tc.want {
 				t.Errorf("Text = %q, want %q", got, tc.want)
 			}
 		})
@@ -91,10 +97,41 @@ func TestTermWord(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			term := newTestTerm(t, tc.out)
-			from, to, ok := term.Word(tc.scroll, tc.at)
+			// The rows are counted from the top of the view; Word takes line numbers.
+			top := term.ViewTop(tc.scroll)
+			from, to, ok := term.Word(pos{tc.at.x, top + tc.at.y})
+			from.y, to.y = from.y-top, to.y-top
 			if ok != tc.ok || ok && (from != tc.from || to != tc.to) {
 				t.Errorf("Word = %v, %v, %v; want %v, %v, %v", from, to, ok, tc.from, tc.to, tc.ok)
 			}
 		})
+	}
+}
+
+func TestTermViewTopIsTheLineItsViewStartsWith(t *testing.T) {
+	// Line k of the output reads k, so a view's first row names its line.
+	term := newVterm(20, 5, 100, nil)
+	for k := 0; k < 20; k++ {
+		term.Write([]byte(strconv.Itoa(k) + "\r\n"))
+	}
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for k := 20; ; k++ {
+			select {
+			case <-stop:
+				return
+			default:
+				term.Write([]byte(strconv.Itoa(k) + "\r\n"))
+			}
+		}
+	}()
+	defer func() { close(stop); <-done }()
+	for i := 0; i < 2000; i++ {
+		lines, top := term.View(3)
+		if got := strings.TrimSpace(ansi.Strip(lines[0])); got != strconv.Itoa(top) {
+			t.Fatalf("the view starts with line %s, but its top is %d", got, top)
+		}
 	}
 }

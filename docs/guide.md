@@ -16,6 +16,7 @@ How to use sshctl once it is installed. To install it, see [Install](install.md)
   - [Groups](#groups)
   - [Mouse and settings](#mouse-and-settings)
   - [Copying from vim](#copying-from-vim)
+  - [Copying a whole file](#copying-a-whole-file)
 - [Configuration and security](#configuration-and-security)
 - [Syncing with chezmoi](#syncing-with-chezmoi)
   - [Recommended: a private repo with symlinks](#recommended-a-private-repo-with-symlinks)
@@ -222,7 +223,7 @@ Keys go to the remote session. Workspace commands start with the prefix key (`Ct
 | prefix `g` | Open every closed connection in the group under the cursor as tabs (`sshctl group connect` instead opens one terminal window per connection) |
 | prefix `m` | Move the connection to a group: type a group number, an existing or new group name, or `0` or nothing to remove the connection from its group |
 | prefix `Tab` | Move focus between the list and the terminal |
-| prefix `s` | Scroll back through the tab's history (`q` to leave; the mouse wheel also scrolls) |
+| prefix `s` | Scroll back through the tab's history: `↑`/`↓` a line, `PgUp`/`PgDn` a page, `Home` the top, `End` or `Esc` back to the bottom (the mouse wheel also scrolls). Any other key returns to the bottom and goes to the Session, so you can just start typing |
 | prefix `b` / `R` | Hide the list / refresh connections from ssh_config |
 | prefix `?` | Help (`↑`/`↓` and `PgUp`/`PgDn` scroll it when it does not fit; any other key closes it) |
 | `r` / `x` (on an ended tab, or a tunnel row) | Reconnect / close the tab; restart / stop the tunnel |
@@ -274,7 +275,7 @@ The active connection's color frames the pane: the line between the list and the
 
 ### Mouse and settings
 
-The mouse selects connections and tabs and scrolls history. Click a group header to collapse or expand it, drag a group header onto another group's header to move the group to that position, and drag a connection onto any row of another group (its header or one of its members) to move it there. Release off the list to cancel. Group changes are saved to sshctl's metadata, the same as `sshctl edit`. Drag in a Session's pane to select its text, also while scrolled back; releasing copies it to your clipboard (with OSC 52, which most terminals, Windows Terminal included, support) and the status line says how many characters were copied. Double-click to select and copy one word: a run of characters up to a blank, quote, bracket, comma, semicolon or `|`, so `user@host:/var/log` is one word. The selection stays highlighted until the next key press or click, or until the Session prints something. Right-click a live Session to paste your clipboard into it. sshctl reads the clipboard itself on Windows and macOS, and elsewhere, or when sshctl runs over ssh, asks your terminal for it; if that fails, the status line says to paste with Ctrl+Shift+V. Full-screen programs such as `vim` receive mouse events when they ask for them, so there the mouse is theirs. Holding Shift while dragging still selects with your own terminal, across the whole screen. Remote programs can copy to your clipboard with OSC 52 (for example from tmux or vim: see [Copying from vim](#copying-from-vim)); they cannot read it.
+The mouse selects connections and tabs and scrolls history. Click a group header to collapse or expand it, drag a group header onto another group's header to move the group to that position, and drag a connection onto any row of another group (its header or one of its members) to move it there. Release off the list to cancel. Group changes are saved to sshctl's metadata, the same as `sshctl edit`. Drag in a Session's pane to select its text, also while scrolled back; releasing copies it to your clipboard (with OSC 52, which most terminals, Windows Terminal included, support) and the status line says how many characters were copied. Double-click to select and copy one word: a run of characters up to a blank, quote, bracket, comma, semicolon or `|`, so `user@host:/var/log` is one word. To select more than fits on the screen, keep dragging past the top or bottom edge of the pane: it scrolls and the selection grows, faster the further out the pointer is; the wheel also scrolls while you drag. After the release the pane stays where you scrolled it, in scroll mode. The selection sticks to its lines, so output that the Session adds below it, or that pushes it into history, keeps it; it clears on the next key press or click, when the program clears the screen, or when its lines fall off the end of the history (`scrollbackLines`). For copying a whole file exactly, see [Copying a whole file](#copying-a-whole-file). Right-click a live Session to paste your clipboard into it. sshctl reads the clipboard itself on Windows and macOS, and elsewhere, or when sshctl runs over ssh, asks your terminal for it; if that fails, the status line says to paste with Ctrl+Shift+V. Full-screen programs such as `vim` receive mouse events when they ask for them, so there the mouse is theirs. Holding Shift while dragging still selects with your own terminal, across the whole screen. Remote programs can copy to your clipboard with OSC 52 (for example from tmux or vim: see [Copying from vim](#copying-from-vim)); they cannot read it.
 
 Optional settings go in a `workspace` object in the config file:
 
@@ -301,6 +302,16 @@ let g:osc52_disable_paste = 1
 Then `"+y` (for example `V` to select lines, then `"+y`) copies to your clipboard. A Session cannot read your clipboard, so `g:osc52_disable_paste` stops `"+p` from waiting for an answer that never comes; paste with a right-click instead. If `"+y` does nothing, `:echo v:clipmethod` should include `osc52`; when it does not, add `let g:osc52_force_avail = 1`. An older vim without the package can use the [vim-oscyank](https://github.com/ojroques/vim-oscyank) plugin. Neovim uses OSC 52 on its own when it finds no other clipboard tool; `vim.g.clipboard = 'osc52'` forces it. Inside tmux on the host, set `set -g set-clipboard on` so tmux passes the copy on.
 
 For a quick copy of what is on the screen, `:set mouse=` gives the mouse back to sshctl, so dragging in the pane selects and copies; `:set nonumber` first keeps line numbers out of it.
+
+### Copying a whole file
+
+Selecting with the mouse copies what the pane shows, so it cannot copy more than the history holds (`scrollbackLines`), and a line too long for the pane is copied as separate lines. To copy a file on the host exactly, send it to your clipboard with OSC 52 from the host's shell. Put this in the host's `~/.bashrc` or `~/.zshrc`:
+
+```sh
+clip() { printf '\033]52;c;%s\a' "$(base64 -w0 < "$1")"; }   # macOS host: base64 -i "$1"
+```
+
+Then `clip notes.txt` puts the whole file on the clipboard of the machine running sshctl, byte for byte. Some terminals drop very large OSC 52 copies: xterm by default, and tmux on the host stops at its buffer limits.
 
 ## Configuration and security
 

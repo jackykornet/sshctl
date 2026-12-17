@@ -15,22 +15,32 @@ import (
 // runner is the live process behind a Session: a command in a pseudo-terminal
 // whose output is parsed by a vterm.
 type runner struct {
-	pty  pty.Pty
+	pty pty.Pty
+	// tty is the end of pty that output is read from and input written to.
+	tty  io.ReadWriteCloser
 	cmd  *pty.Cmd
 	term *vterm
 	// scroll is how many lines the pane is scrolled back into history.
 	scroll int
-	// histLen is the length of the history when keepView last looked.
-	histLen int
+	// pushed is the term's HistoryPushed when keepView last looked.
+	pushed int
 	// activity is set when the program writes output (a bell is output too)
 	// and cleared when the Workspace takes it.
-	activity  atomic.Bool
+	activity atomic.Bool
+	// input holds what the emulator sends to the program until the program
+	// reads it, so a program that stops reading never blocks the emulator.
+	input     *inputQueue
 	closeOnce sync.Once
 	ptyOnce   sync.Once
 }
 
 // closePty releases the pseudo-terminal. go-pty's Close is not safe to call concurrently.
-func (r *runner) closePty() { r.ptyOnce.Do(func() { r.pty.Close() }) }
+func (r *runner) closePty() {
+	r.ptyOnce.Do(func() {
+		r.tty.Close()
+		r.pty.Close()
+	})
+}
 
 // Messages a runner sends to the Workspace.
 type (
@@ -61,6 +71,11 @@ func (e *events) notifyRedraw() {
 	}
 }
 
+// clipboard hands text a program copied with OSC 52 to the Workspace. It
+// blocks while the channel is full, so the caller must not hold a lock the
+// Workspace takes.
+func (e *events) clipboard(text string) { e.ch <- clipboardMsg{text} }
+
 // listen waits for the next runner message.
 func (e *events) listen() tea.Cmd {
 	return func() tea.Msg {
@@ -86,14 +101,20 @@ func startRunner(argv []string, w, h, scrollback int, sess *Session, ev *events)
 		p.Close()
 		return nil, err
 	}
-	cmd := p.Command(argv[0], argv[1:]...)
-	cmd.Env = append(os.Environ(), "TERM=xterm-256color")
-	if err := cmd.Start(); err != nil {
+	tty, err := ptyIO(p)
+	if err != nil {
 		p.Close()
 		return nil, err
 	}
-	r := &runner{pty: p, cmd: cmd}
-	r.term = newVterm(w, h, scrollback, func(text string) { ev.ch <- clipboardMsg{text} })
+	cmd := p.Command(argv[0], argv[1:]...)
+	cmd.Env = append(os.Environ(), "TERM=xterm-256color")
+	if err := cmd.Start(); err != nil {
+		tty.Close()
+		p.Close()
+		return nil, err
+	}
+	r := &runner{pty: p, tty: tty, cmd: cmd}
+	r.term = newVterm(w, h, scrollback, ev.clipboard)
 
 	output := make(chan struct{})
 	var lastRead atomic.Int64
@@ -101,7 +122,7 @@ func startRunner(argv []string, w, h, scrollback int, sess *Session, ev *events)
 		defer close(output)
 		buf := make([]byte, 32*1024)
 		for {
-			n, err := p.Read(buf)
+			n, err := tty.Read(buf)
 			if n > 0 {
 				lastRead.Store(time.Now().UnixNano())
 				r.term.Write(buf[:n])
@@ -113,7 +134,9 @@ func startRunner(argv []string, w, h, scrollback int, sess *Session, ev *events)
 			}
 		}
 	}()
-	go io.Copy(p, r.term) // keys, mouse and terminal replies -> program
+	r.input = newInputQueue()
+	go r.input.fill(r.term) // keys, mouse and terminal replies -> queue
+	go r.input.drain(tty)   // queue -> program
 	go func() {
 		err := cmd.Wait()
 		code := 0
@@ -146,18 +169,23 @@ func startRunner(argv []string, w, h, scrollback int, sess *Session, ev *events)
 }
 
 // keepView keeps a scrolled-back view on the same history lines as output
-// arrives: when the history has grown since the last call, the view moves
-// back by as many lines. A view at the bottom keeps following the output.
-// Once the history is full its length stops growing, so the view then
-// drifts by the lines the history drops.
+// arrives: when lines have been pushed to the history since the last call
+// (HistoryPushed), the view moves back by as many lines, also once the
+// history is full and drops its oldest lines. When the lines on view are
+// dropped, the view stays at the oldest line. A view at the bottom keeps
+// following the output.
 func (r *runner) keepView() {
-	n := r.term.ScrollbackLen()
-	if r.scroll > 0 && n > r.histLen {
-		r.scroll += n - r.histLen
+	pushed := r.term.HistoryPushed()
+	if r.scroll > 0 && pushed > r.pushed {
+		r.scroll += pushed - r.pushed
 	}
-	r.scroll = min(r.scroll, n)
-	r.histLen = n
+	r.scroll = min(r.scroll, r.term.ScrollbackLen())
+	r.pushed = pushed
 }
+
+// line turns p, whose row is counted from the top of the pane as it is
+// scrolled now, into a cell whose row is a line number (see vterm.ViewTop).
+func (r *runner) line(p pos) pos { return pos{p.x, r.term.ViewTop(r.scroll) + p.y} }
 
 func (r *runner) resize(w, h int) {
 	if cw, ch := r.term.Size(); cw == w && ch == h {
@@ -175,5 +203,6 @@ func (r *runner) close() {
 		}
 		r.closePty()
 		r.term.Close()
+		r.input.close()
 	})
 }

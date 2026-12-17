@@ -11,6 +11,13 @@ import (
 // doubleClickTime is the longest time between the two clicks of a double-click.
 var doubleClickTime = 500 * time.Millisecond
 
+// autoScrollEvery is how often a selection drag held above or below the pane
+// scrolls it, by a line for each row the pointer is past the pane's edge.
+var autoScrollEvery = 50 * time.Millisecond
+
+// autoScrollMsg is the tick of a selection drag held past the pane's edge.
+type autoScrollMsg struct{ sel *selection }
+
 // paneClick is a left click in a Session's pane, kept to recognize the
 // second click of a double-click.
 type paneClick struct {
@@ -41,8 +48,12 @@ func (m *Model) mouse(msg tea.MouseMsg) tea.Cmd {
 	if sel := m.mode.sel; sel != nil && sel.dragging {
 		switch msg.(type) {
 		case tea.MouseMotionMsg:
-			sel.head = m.panePos(mm)
-			return nil
+			return m.dragSelection(mm)
+		case tea.MouseWheelMsg:
+			if r := m.sessions.runner(sel.sess); r != nil {
+				m.wheel(r, mm.Button)
+			}
+			return m.dragSelection(mm)
 		case tea.MouseReleaseMsg:
 			return m.copySelection(mm)
 		}
@@ -94,13 +105,7 @@ func (m *Model) mouse(msg tea.MouseMsg) tea.Cmd {
 	}
 	switch msg.(type) {
 	case tea.MouseWheelMsg:
-		m.clearSelection()
-		switch mm.Button {
-		case tea.MouseWheelUp:
-			m.scrollBy(r, wheelLines)
-		case tea.MouseWheelDown:
-			m.scrollBy(r, -wheelLines)
-		}
+		m.wheel(r, mm.Button)
 	case tea.MouseClickMsg:
 		switch {
 		case mm.Button == tea.MouseLeft:
@@ -110,7 +115,10 @@ func (m *Model) mouse(msg tea.MouseMsg) tea.Cmd {
 			if m.doubleClick(s, p) {
 				return m.selectWord(s, r, p)
 			}
-			m.setMode(mode{kind: modeSelect, sel: &selection{sess: s, scroll: r.scroll, anchor: p, head: p, dragging: true}})
+			p = r.line(p)
+			sel := &selection{sess: s, anchor: p, head: p, dragging: true, pointer: mm}
+			sel.remember(r.term)
+			m.setMode(mode{kind: modeSelect, sel: sel})
 		case mm.Button == tea.MouseRight && !s.Ended:
 			return m.startPaste(s)
 		}
@@ -152,11 +160,84 @@ func (m *Model) panePos(mm tea.Mouse) pos {
 	}
 }
 
+// wheel scrolls r's history a few lines for a turn of the mouse wheel.
+func (m *Model) wheel(r *runner, b tea.MouseButton) {
+	switch b {
+	case tea.MouseWheelUp:
+		m.scrollBy(r, wheelLines)
+	case tea.MouseWheelDown:
+		m.scrollBy(r, -wheelLines)
+	}
+}
+
 // copySelection ends a selection drag at the pointer and copies the selected
-// text to the system clipboard. A press and release on one cell selects nothing.
+// text to the system clipboard. A press and release on one cell selects
+// nothing. The pane stays scrolled where the drag left it.
 func (m *Model) copySelection(mm tea.Mouse) tea.Cmd {
-	m.mode.sel.head, m.mode.sel.dragging = m.panePos(mm), false
+	m.dragSelection(mm)
+	m.mode.sel.dragging = false
 	return m.copySelected()
+}
+
+// dragSelection extends the selection being dragged to the pointer at mm.
+// Past the pane's top or bottom edge it starts the auto-scroll ticks.
+func (m *Model) dragSelection(mm tea.Mouse) tea.Cmd {
+	sel := m.mode.sel
+	sel.pointer = mm
+	m.extendSelection()
+	if m.pastEdge(mm) == 0 || sel.scrolling {
+		return nil
+	}
+	sel.scrolling = true
+	return autoScrollTick(sel)
+}
+
+func autoScrollTick(sel *selection) tea.Cmd {
+	return tea.Tick(autoScrollEvery, func(time.Time) tea.Msg { return autoScrollMsg{sel} })
+}
+
+// autoScroll scrolls the pane of a selection drag held past its edge, by a
+// line per row the pointer is past it, and extends the selection.
+func (m *Model) autoScroll(msg autoScrollMsg) tea.Cmd {
+	sel := msg.sel
+	if sel != m.mode.sel || !sel.dragging {
+		return nil
+	}
+	d := m.pastEdge(sel.pointer)
+	r := m.sessions.runner(sel.sess)
+	if d == 0 || r == nil {
+		sel.scrolling = false
+		return nil
+	}
+	m.scrollBy(r, d)
+	m.extendSelection()
+	return autoScrollTick(sel)
+}
+
+// pastEdge returns how many rows the pointer at mm is above the pane's body
+// (positive) or below it (negative), and 0 over it.
+func (m *Model) pastEdge(mm tea.Mouse) int {
+	_, h := m.paneSize()
+	top := m.frame().bodyTop
+	switch {
+	case mm.Y < top:
+		return top - mm.Y
+	case mm.Y >= top+h:
+		return top + h - 1 - mm.Y
+	}
+	return 0
+}
+
+// extendSelection moves the head of the selection being dragged to the
+// line under its pointer in the pane as it is scrolled now.
+func (m *Model) extendSelection() {
+	sel := m.mode.sel
+	r := m.sessions.runner(sel.sess)
+	if r == nil {
+		return
+	}
+	sel.head = r.line(m.panePos(sel.pointer))
+	sel.remember(r.term)
 }
 
 // doubleClick records a left click at p in sess's pane and reports whether
@@ -176,12 +257,14 @@ func (m *Model) doubleClick(sess *Session, p pos) bool {
 // selectWord selects the word at p in sess's pane, whose runner is r, and
 // copies it. Off a word it selects nothing.
 func (m *Model) selectWord(sess *Session, r *runner, p pos) tea.Cmd {
-	from, to, ok := r.term.Word(r.scroll, p)
+	from, to, ok := r.term.Word(r.line(p))
 	if !ok {
 		m.clearSelection()
 		return nil
 	}
-	m.setMode(mode{kind: modeSelect, sel: &selection{sess: sess, scroll: r.scroll, anchor: from, head: to, word: true}})
+	sel := &selection{sess: sess, anchor: from, head: to, word: true}
+	sel.remember(r.term)
+	m.setMode(mode{kind: modeSelect, sel: sel})
 	return m.copySelected()
 }
 
@@ -195,7 +278,7 @@ func (m *Model) copySelected() tea.Cmd {
 		return nil
 	}
 	from, to := sel.bounds()
-	text := r.term.Text(sel.scroll, from, to)
+	text := r.term.Text(from, to)
 	if text == "" {
 		m.clearSelection()
 		return nil

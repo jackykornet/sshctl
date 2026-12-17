@@ -39,6 +39,10 @@ func keyStep(k string, want string) modeStep {
 		msg = keyEsc
 	case "down":
 		msg = keyDown
+	case "up":
+		msg = keyUp
+	case "end":
+		msg = keyEnd
 	case "tab":
 		msg = tea.KeyPressMsg{Code: tea.KeyTab}
 	default:
@@ -69,9 +73,9 @@ func TestModeChanges(t *testing.T) {
 	}{
 		{"filter: / and Enter", steps(toList, []modeStep{keyStep("/", "filter"), keyStep("x", "filter"), keyStep("enter", "list")})},
 		{"filter: / and Esc", steps(toList, []modeStep{keyStep("/", "filter"), keyStep("esc", "list")})},
-		{"scroll: prefix s and q", []modeStep{keyStep("prefix", "list"), keyStep("s", "scroll"), keyStep("k", "scroll"), keyStep("q", "list")}},
+		{"scroll: prefix s and typing", []modeStep{keyStep("prefix", "list"), keyStep("s", "scroll"), keyStep("up", "scroll"), keyStep("q", "list")}},
 		{"scroll: prefix s and Esc", []modeStep{keyStep("prefix", "list"), keyStep("s", "scroll"), keyStep("esc", "list")}},
-		{"scroll: prefix s and G", []modeStep{keyStep("prefix", "list"), keyStep("s", "scroll"), keyStep("G", "list")}},
+		{"scroll: prefix s and End", []modeStep{keyStep("prefix", "list"), keyStep("s", "scroll"), keyStep("end", "list")}},
 		{"scroll: wheel up and back down", []modeStep{
 			{msg: wheel(tea.MouseWheelUp), want: "scroll"},
 			{msg: wheel(tea.MouseWheelDown), want: "list"},
@@ -101,16 +105,23 @@ func TestModeChanges(t *testing.T) {
 			{msg: click(2, 1, tea.MouseLeft), want: "drag over list"},
 			{msg: release(2, 1), want: "list"},
 		}},
-		{"select: the wheel ends it", []modeStep{
+		{"select: the wheel scrolls under it", []modeStep{
 			{msg: click(29, 2, tea.MouseLeft), want: "select over list"},
 			{msg: release(33, 3), want: "select over list"},
-			{msg: wheel(tea.MouseWheelUp), want: "scroll"},
+			{msg: wheel(tea.MouseWheelUp), want: "select over scroll"},
+			keyStep("up", "scroll"),
+		}},
+		{"select: the wheel during a drag scrolls under it", []modeStep{
+			{msg: click(29, 2, tea.MouseLeft), want: "select over list"},
+			{msg: wheel(tea.MouseWheelUp), want: "select over scroll"},
+			{msg: release(33, 3), want: "select over scroll"},
+			keyStep("x", "list"),
 		}},
 		{"select: in scroll mode returns to it", []modeStep{
 			{msg: wheel(tea.MouseWheelUp), want: "scroll"},
 			{msg: click(29, 2, tea.MouseLeft), want: "select over scroll"},
 			{msg: release(33, 3), want: "select over scroll"},
-			keyStep("k", "scroll"),
+			keyStep("up", "scroll"),
 		}},
 		{"select: Session ended keeps it", []modeStep{
 			{msg: click(29, 2, tea.MouseLeft), want: "select over list"},

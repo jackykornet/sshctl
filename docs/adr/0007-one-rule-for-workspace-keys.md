@@ -12,7 +12,7 @@ Every Workspace key follows one rule:
 2. **The pane takes only prefixed Workspace commands; every other key goes to the Session.** An ended tab has no Session to take keys, so it keeps its single-key actions (`r` reconnect, `x` close). A row of the Tunnels section in the list takes the same two keys with the same meaning (`r` restarts the tunnel, `x` stops it).
 3. **A key means the same thing in every context.** For example refresh is prefix `R`, so `r` is only reconnect.
 
-A modal (the form, prompts, confirmations, the Space picker, the help screen) and scroll mode take keys before all of this and act on themselves; their own keys keep the meanings the list gives them where they overlap (`a`/`e`/`d` add, rename, delete; `Shift+↑/↓` or `K`/`J` move; Esc leaves).
+A modal (the form, prompts, confirmations, the Space picker, the help screen) takes keys before all of this and acts on itself; its own keys keep the meanings the list gives them where they overlap (`a`/`e`/`d` add, rename, delete; `Shift+↑/↓` or `K`/`J` move; Esc leaves). Scroll mode takes only its own keys (`↑`/`↓`, `PgUp`/`PgDn`, `Home`, `End` and `Esc` back to the bottom); every other key returns the view to the bottom, leaves scroll mode and is handled by the pane as above, so typing always reaches the Session.
 
 Every hint line uses one format, `key action · key action`, the prefix shown as `^B` (or the configured key), the most important action first. One helper (`hintsFor` in `internal/workspace/hints.go`) builds each line from the key table of the place it shows: `bindings` for the status line and the ended banner, and each modal's own table. A test checks that every key a hint names is bound there, to the action it names.
 
@@ -30,4 +30,5 @@ Every hint line uses one format, `key action · key action`, the prefix shown as
 - Hint wording changed: confirmations end in `y yes · n no` instead of `(y/n)`; the form says `^S save · Tab/Shift+Tab move · Esc cancel`; a modal that swallowed a prefix command says `Esc cancel` (or `Esc close`) instead of `… open: Esc to cancel`.
 - A line whose actions are all prefix commands, such as the status line while the Session pane has focus, writes the prefix once: `^B: Tab list · n new · w close`.
 - While a modal is open, the status line shows only the modal's hints, not the list's.
+- Scroll mode no longer binds letter keys or keys a shell types: `k`/`j` (line), `Ctrl+F` and `Space` (page), `g` (top), `G` (bottom) and `q` (leave) are gone, leaving `↑`/`↓`, `PgUp`/`PgDn`, `Home`, `End` and `Esc`. Any other key, those included, returns to the bottom and goes to the Session (or, on an ended tab, acts as the ended tab's keys do), so keystrokes typed while scrolled back are no longer lost. Prefixed Workspace commands still work in scroll mode.
 - A new key is added to a table (`bindings` or the modal's `keys`) with a name if it is hinted; the help screen and hints follow from it.

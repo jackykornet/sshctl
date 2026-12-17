@@ -240,6 +240,8 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 	case endpointMsg:
 		m.endpoints[msg.alias] = endpoint{done: true, text: msg.text}
 		return m.ev.listen()
+	case autoScrollMsg:
+		return m.autoScroll(msg)
 	case updateCheckedMsg:
 		m.updateChecked(msg)
 		return m.ev.listen()
@@ -256,10 +258,10 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 }
 
 // takeActivity marks the Sessions that wrote output since the last call, and
-// clears the selection when its Session's output changed under it.
+// clears the selection when its Session's output changed the text under it.
 func (m *Model) takeActivity() {
 	if sel := m.mode.sel; sel != nil {
-		if r := m.sessions.runner(sel.sess); r != nil && r.activity.Load() {
+		if r := m.sessions.runner(sel.sess); r != nil && r.activity.Load() && !sel.holds(r.term) {
 			m.clearSelection()
 		}
 	}
@@ -267,22 +269,9 @@ func (m *Model) takeActivity() {
 }
 
 // keepViews keeps every scrolled-back view on the history lines it shows as
-// output arrives (see runner.keepView), and the selection on such a view
-// with it.
-func (m *Model) keepViews() {
-	var r *runner
-	before := 0
-	sel := m.mode.sel
-	if sel != nil {
-		if r = m.sessions.runner(sel.sess); r != nil {
-			before = r.scroll
-		}
-	}
-	m.sessions.keepViews()
-	if r != nil {
-		sel.scroll += r.scroll - before
-	}
-}
+// output arrives (see runner.keepView). A selection is on line numbers, so
+// it moves with them.
+func (m *Model) keepViews() { m.sessions.keepViews() }
 
 // currentRunner returns the process behind the Active connection's current tab.
 func (m *Model) currentRunner() (*Session, *runner) {
@@ -344,7 +333,9 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 }
 
 // paneKey handles a key while the terminal pane has focus: scroll mode keys,
-// the ended-Session actions, or forwarding to the live Session.
+// the ended-Session actions, or forwarding to the live Session. A key scroll
+// mode does not bind returns to the bottom and is then handled as outside it,
+// so typing while scrolled back reaches the Session.
 func (m *Model) paneKey(msg tea.KeyPressMsg) tea.Cmd {
 	s, r := m.currentRunner()
 	if s == nil {
@@ -353,8 +344,10 @@ func (m *Model) paneKey(msg tea.KeyPressMsg) tea.Cmd {
 	if m.scrolling() && r != nil {
 		if bk, ok := findKey(m.scrollKeys(), msg.String()); ok {
 			bk.run(m, msg)
+			return nil
 		}
-		return nil
+		r.scroll = 0
+		m.stopScroll()
 	}
 	if s.Ended {
 		cmd, _ := m.runBinding(inEnded, msg)
@@ -368,6 +361,8 @@ func (m *Model) paneKey(msg tea.KeyPressMsg) tea.Cmd {
 }
 
 // scrollKeys are scroll mode's keys, which act on the current tab's runner.
+// They are only keys a shell does not type, so every other key goes on to
+// the pane (ADR-0007).
 func (m *Model) scrollKeys() []boundKey {
 	_, h := m.paneSize()
 	by := func(n func(r *runner) int) action {
@@ -388,19 +383,18 @@ func (m *Model) scrollKeys() []boundKey {
 		return nil
 	}
 	return []boundKey{
-		on("up", lines(1)).as("scroll"), on("k", lines(1)),
-		on("down", lines(-1)).as("scroll"), on("j", lines(-1)),
-		on("pgup", lines(h)).as("scroll"),
-		on("pgdown", lines(-h)).as("scroll"), on("ctrl+f", lines(-h)), on("space", lines(-h)),
-		on("g", top).as("top"), on("home", top),
-		on("G", exit).as("bottom"), on("end", exit),
-		on("q", exit).as("exit"), on("esc", exit),
+		on("up", lines(1)).as("scroll"),
+		on("down", lines(-1)).as("scroll"),
+		on("pgup", lines(h)).as("page"),
+		on("pgdown", lines(-h)).as("page"),
+		on("home", top).as("top"),
+		on("end", exit).as("bottom"), on("esc", exit),
 	}
 }
 
 // scrollHints is scroll mode's hint line.
 func (m *Model) scrollHints() hintLine {
-	return hintsFor(m.scrollKeys(), "up", "down", "pgup", "pgdown", "g", "G", "q")
+	return hintsFor(m.scrollKeys(), "up", "down", "pgup", "pgdown", "home", "end")
 }
 
 func (m *Model) scrollBy(r *runner, n int) {

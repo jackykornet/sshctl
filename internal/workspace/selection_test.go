@@ -53,10 +53,14 @@ func (l *inputLog) waitFor(t *testing.T, want string) {
 }
 
 // paneModel is newPaneModel with opts (its Catalog is set here), and it also
-// returns what the Session's emulator sends to its program.
+// returns what the Session's emulator sends to its program. The emulator
+// keeps opts.ScrollbackLines of history, or 100 when it is not set.
 func paneModel(t *testing.T, opts Options, out string) (*Model, *Session, *inputLog) {
 	t.Helper()
 	opts.Catalog = &fakeCatalog{entries: []Entry{{Alias: "alpha"}, {Alias: "beta"}}}
+	if opts.ScrollbackLines <= 0 {
+		opts.ScrollbackLines = 100
+	}
 	m, err := New(opts)
 	if err != nil {
 		t.Fatal(err)
@@ -65,7 +69,7 @@ func paneModel(t *testing.T, opts Options, out string) (*Model, *Session, *input
 	press(m, keyEnter)
 	sess := m.st.Active().CurrentSession()
 	w, h := m.paneSize()
-	r := &runner{term: newVterm(w, h, 100, nil)}
+	r := &runner{term: newVterm(w, h, opts.ScrollbackLines, nil)}
 	r.term.Write([]byte(strings.ReplaceAll(out, "\n", "\r\n")))
 	in := &inputLog{}
 	go io.Copy(in, r.term)
@@ -198,13 +202,7 @@ func TestSelectionClears(t *testing.T) {
 	}{
 		{"on a key press", func(m *Model, _ *Session) { press(m, text("a")...) }},
 		{"on a click", func(m *Model, _ *Session) { m.Update(click(40, 7, tea.MouseLeft)) }},
-		{"on the wheel", func(m *Model, _ *Session) { m.Update(tea.MouseWheelMsg{X: 40, Y: 5, Button: tea.MouseWheelUp}) }},
-		{"when the pane's output changes", func(m *Model, sess *Session) {
-			r := m.sessions.runner(sess)
-			r.term.Write([]byte("more"))
-			r.activity.Store(true)
-			m.Update(redrawMsg{})
-		}},
+		{"when the pane's output changes under it", func(m *Model, sess *Session) { write(m, sess, "\rchanged") }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, sess := newPaneModel(t, "first line\nsecond line")
@@ -321,5 +319,178 @@ func TestDoubleClickOnABlankSelectsNothing(t *testing.T) {
 	m, _ := newPaneModel(t, "a    b")
 	if cmd := doubleClick(m, 29+3, 2); cmd != nil {
 		t.Fatal("a double-click on a blank copies nothing")
+	}
+}
+
+// numbered returns lines "line 01" to "line n", without a final newline.
+func numbered(from, to int) string {
+	var lines []string
+	for i := from; i <= to; i++ {
+		lines = append(lines, fmt.Sprintf("line %02d", i))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// highlightedText returns the text drawn in the selection's style, a row
+// per highlighted row.
+func highlightedText(m *Model) string {
+	var rows []string
+	for _, line := range strings.Split(m.render(), "\n") {
+		marks := highlightMarks(line)
+		if !strings.Contains(marks, "^") {
+			continue
+		}
+		plain := []rune(ansi.Strip(line))
+		var b strings.Builder
+		for i, c := range marks {
+			if c == '^' && i < len(plain) {
+				b.WriteRune(plain[i])
+			}
+		}
+		rows = append(rows, strings.TrimRight(b.String(), " "))
+	}
+	return strings.Join(rows, "\n")
+}
+
+// deliver runs cmd and feeds what it sends back to m, as the Bubble Tea loop
+// would, up to n rounds, and returns the command the last round asked for.
+func deliver(m *Model, cmd tea.Cmd, n int) tea.Cmd {
+	for ; n > 0 && cmd != nil; n-- {
+		var next []tea.Cmd
+		for _, msg := range cmdMsgs(cmd) {
+			_, c := m.Update(msg)
+			next = append(next, c)
+		}
+		cmd = tea.Batch(next...)
+	}
+	return cmd
+}
+
+// paneBottom returns the screen row of the pane's last body row.
+func paneBottom(m *Model) int {
+	_, h := m.paneSize()
+	return m.frame().bodyTop + h - 1
+}
+
+func TestDragAboveThePaneScrollsAndExtendsTheSelection(t *testing.T) {
+	m, sess := newPaneModel(t, numbered(1, 30))
+	m.Update(click(29+6, paneBottom(m), tea.MouseLeft))
+	_, cmd := m.Update(motion(29, 0)) // two rows above the pane's body
+	deliver(m, cmd, 30)
+	_, cmd = m.Update(release(29, 0))
+	got, ok := clipboardSet(cmd)
+	if want := numbered(1, 30); !ok || got != want {
+		t.Fatalf("clipboard = %q, %v; want %q", got, ok, want)
+	}
+	if r := m.sessions.runner(sess); r.scroll == 0 || !m.scrolling() {
+		t.Fatalf("after the drag the pane stays scrolled back in scroll mode: scroll %d, scrolling %v", r.scroll, m.scrolling())
+	}
+}
+
+func TestDragBelowThePaneScrollsDown(t *testing.T) {
+	m, sess := newPaneModel(t, numbered(1, 30))
+	r := m.sessions.runner(sess)
+	m.Update(tea.MouseWheelMsg{X: 40, Y: 5, Button: tea.MouseWheelUp})
+	press(m, tea.KeyPressMsg{Code: tea.KeyHome})
+	m.Update(click(29, m.frame().bodyTop, tea.MouseLeft))
+	_, cmd := m.Update(motion(29+6, paneBottom(m)+1))
+	deliver(m, cmd, 30)
+	_, cmd = m.Update(release(29+6, paneBottom(m)+1))
+	got, _ := clipboardSet(cmd)
+	if want := numbered(1, 30); got != want {
+		t.Fatalf("clipboard = %q, want %q", got, want)
+	}
+	if r.scroll != 0 {
+		t.Fatalf("scroll = %d, want the bottom", r.scroll)
+	}
+}
+
+func TestAutoScrollIsFasterFurtherOut(t *testing.T) {
+	scrolled := func(y int) int {
+		m, sess := newPaneModel(t, numbered(1, 60))
+		m.Update(click(29, paneBottom(m), tea.MouseLeft))
+		_, cmd := m.Update(motion(29, y))
+		deliver(m, cmd, 1)
+		return m.sessions.runner(sess).scroll
+	}
+	near, far := scrolled(paneTop-1), scrolled(0)
+	if near <= 0 || far <= near {
+		t.Fatalf("one tick scrolled %d lines one row above the pane and %d two rows above", near, far)
+	}
+}
+
+// paneTop is the first row of the pane's body in newPaneModel's layout.
+const paneTop = 2
+
+func TestWheelWhileDraggingExtendsTheSelection(t *testing.T) {
+	m, sess := newPaneModel(t, numbered(1, 30))
+	m.Update(click(29+6, paneBottom(m), tea.MouseLeft))
+	for i := 0; i < 10; i++ {
+		m.Update(tea.MouseWheelMsg{X: 29, Y: paneTop, Button: tea.MouseWheelUp})
+	}
+	if m.mode.sel == nil || !m.mode.sel.dragging {
+		t.Fatal("the wheel during a drag keeps the drag")
+	}
+	_, cmd := m.Update(release(29, paneTop))
+	got, _ := clipboardSet(cmd)
+	if want := numbered(1, 30); got != want {
+		t.Fatalf("clipboard = %q, want %q", got, want)
+	}
+	if m.sessions.runner(sess).scroll == 0 {
+		t.Fatal("the pane stays scrolled back after the drag")
+	}
+}
+
+// write feeds out to sess's emulator as program output and lets the
+// Workspace see it.
+func write(m *Model, sess *Session, out string) {
+	r := m.sessions.runner(sess)
+	r.term.Write([]byte(strings.ReplaceAll(out, "\n", "\r\n")))
+	r.activity.Store(true)
+	m.Update(redrawMsg{})
+}
+
+func TestAppendedOutputKeepsTheSelection(t *testing.T) {
+	m, sess := newPaneModel(t, numbered(1, 30))
+	y := paneBottom(m) - 1 // line 29
+	dragMouse(m, [2]int{29, y - 1}, [2]int{29 + 6, y})
+	if got := highlightedText(m); got != "line 28\nline 29" {
+		t.Fatalf("highlighted %q", got)
+	}
+	write(m, sess, "\nline 31\nline 32")
+	if got := highlightedText(m); got != "line 28\nline 29" {
+		t.Fatalf("after output highlighted %q, want the same lines", got)
+	}
+	// Scrolled out of view, the selection stays and returns with its lines.
+	write(m, sess, "\n"+numbered(33, 50))
+	if m.mode.sel == nil {
+		t.Fatal("output pushing the selected lines into history must keep the selection")
+	}
+	for i := 0; i < 5; i++ { // line 27 at the top
+		m.Update(tea.MouseWheelMsg{X: 40, Y: 5, Button: tea.MouseWheelUp})
+	}
+	if got := highlightedText(m); got != "line 28\nline 29" {
+		t.Fatalf("scrolled back highlighted %q", got)
+	}
+}
+
+func TestSelectionClearsWhenItsLinesGo(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		out  string
+	}{
+		{"on a clear screen", "\x1b[H\x1b[2J"},
+		{"on a cleared history", "\x1b[3J"},
+		{"when its lines leave the scrollback", "\n" + numbered(31, 200)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, sess, _ := paneModel(t, Options{ScrollbackLines: 20}, numbered(1, 30))
+			y := paneBottom(m)
+			dragMouse(m, [2]int{29, y - 1}, [2]int{29 + 6, y})
+			write(m, sess, tc.out)
+			if m.mode.sel != nil {
+				t.Fatalf("selection kept:\n%s", screen(m))
+			}
+		})
 	}
 }
