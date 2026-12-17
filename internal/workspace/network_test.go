@@ -283,3 +283,58 @@ func TestNKeepsAMissingNetwork(t *testing.T) {
 		t.Errorf("network ops %v, modal %T, want nothing saved and the prompt closed", r.networkOps, m.mode.modal)
 	}
 }
+
+// TestADifferentRequestWhileProbingGetsItsOwnProbe: an Action asked for
+// while a plain tab's probe runs is not lost.
+func TestADifferentRequestWhileProbingGetsItsOwnProbe(t *testing.T) {
+	m, r, probes := newNetworkModel(t, true)
+	plain := m.open("web", Launch{})
+	action := m.open("web", Launch{Action: ActionBootstrap})
+	awaitNetwork(t, m, plain)
+	awaitNetwork(t, m, action)
+	if len(r.calls) != 2 || r.calls[1].launch.Action != ActionBootstrap || *probes != 2 {
+		t.Errorf("calls %+v after %d probes, want a plain tab and a Bootstrap tab", r.calls, *probes)
+	}
+}
+
+func TestClosingAnEndedTabWhileItsReconnectIsCheckedSaysNothing(t *testing.T) {
+	m, r, _ := newNetworkModel(t, true)
+	m.st.SetCursor("web")
+	awaitNetwork(t, m, press(m, keyEnter))
+	m.st.Active().CurrentSession().Ended = true
+	cmd := m.reconnect()
+	m.sessions.closeCurrent()
+	awaitNetwork(t, m, cmd)
+	if m.statusErr || len(r.calls) != 1 {
+		t.Errorf("status %q (error %v), calls %v, want nothing after the tab was closed", m.status, m.statusErr, r.started())
+	}
+}
+
+func TestNothingIsAskedWhileTheFeatureIsOff(t *testing.T) {
+	m, r, _ := newNetworkModel(t, false)
+	r.off = []string{catalog.FeatureNetwork}
+	m.reload("", "")
+	asked := false
+	m.opts.Network = func(string) (NetworkCheck, bool) { asked = true; return NetworkCheck{}, false }
+	m.st.SetCursor("web")
+	press(m, keyEnter)
+	if asked || !slices.Equal(r.started(), []string{"web"}) {
+		t.Errorf("asked %v, started %v, want web opened without asking", asked, r.started())
+	}
+}
+
+func TestNSetsAGroupBackToInheritWithNoNetworks(t *testing.T) {
+	m, r, _ := newNetworkModel(t, true)
+	r.groupNetworks = map[string]string{"prod": "none"}
+	m.reload("", "")
+	m.st.SetCursor("web")
+	press(m, text("N")...)
+	in, ok := m.mode.modal.(*networkInput)
+	if !ok || !slices.Equal(in.choices, []string{"", "none"}) {
+		t.Fatalf("modal %T, want the prompt with inherit and none", m.mode.modal)
+	}
+	press(m, tea.KeyPressMsg{Code: tea.KeyLeft}, keyEnter)
+	if want := []string{"group prod inherit"}; !slices.Equal(r.networkOps, want) {
+		t.Errorf("network ops = %v, want %v", r.networkOps, want)
+	}
+}

@@ -31,10 +31,14 @@ const (
 )
 
 // checkKey names a probe in flight: what waits for it, and the alias it
-// is for (for checkGroup, the Group's catalog.CollapsedKey).
+// is for (for checkGroup, the Group's catalog.CollapsedKey). A tab's key
+// also holds its Launch, and a reconnect's its Session, so a different
+// request for the same Connection gets a probe of its own.
 type checkKey struct {
-	kind  checkKind
-	alias string
+	kind   checkKind
+	alias  string
+	launch Launch
+	sess   *Session
 }
 
 // networkCheckedMsg is a Network's probe answering: err is nil when it
@@ -54,12 +58,15 @@ type networkCheckedMsg struct {
 // the probe's error, or nil. With no Network to check (Options.Network is
 // nil or reports none, or the Connection is Orphaned, which then reports
 // itself) then runs at once, so opening a Connection that needs no Network
-// stays immediate. Otherwise the probe runs off the Bubble Tea loop and the
-// status line says what it checks meanwhile. While a probe for key is in
-// flight, another is not started: the key press is ignored, so pressing
-// Enter twice opens one tab.
+// stays immediate; so does every open while the Experimental feature is off
+// as of the last Snapshot. Otherwise the probe runs off the Bubble Tea loop
+// and the status line says what it checks meanwhile. While a probe for key
+// is in flight, another is not started: the status line says it is still
+// checking, so pressing Enter twice opens one tab.
 func (m *Model) whenReachable(key checkKey, alias string, then func(m *Model, err error) tea.Cmd) tea.Cmd {
-	if m.opts.Network == nil {
+	// The feature as of the last Snapshot, so with it off no key press
+	// reads the config from disk.
+	if m.opts.Network == nil || !m.features.On(catalog.FeatureNetwork) {
 		return then(m, nil)
 	}
 	if c := m.st.Get(alias); c != nil && c.Orphaned {
@@ -140,7 +147,9 @@ func (m *Model) openNetworkInput(in *networkInput) tea.Cmd {
 	if in.group == "" && own == network.None {
 		own = ""
 	}
-	if len(m.networks) == 0 && (own == "" || own == network.None) {
+	// With no Network to choose, a Group set to none can still go back to
+	// inherit; anything else has nothing to choose.
+	if len(m.networks) == 0 && own == "" {
 		msg := "no networks; add one with: sshctl network add <name> " + network.ProbeSyntax
 		if in.back != nil {
 			in.back.say(msg, true)

@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -157,5 +158,29 @@ func TestUnknownNetworkIsANotice(t *testing.T) {
 	}
 	if got.Spaces[0].Network != "gone" {
 		t.Errorf("Load dropped the unknown network: %q", got.Spaces[0].Network)
+	}
+}
+
+// TestNetworkForIgnoresAnUnreadableSSHConfig: an alias without metadata
+// needs ssh_config's aliases; when they cannot be read, it needs no
+// Network, so ssh runs and reports the problem itself.
+func TestNetworkForIgnoresAnUnreadableSSHConfig(t *testing.T) {
+	tr := newTree(t, true, "Host web\n")
+	cfg := config.New()
+	cfg.Networks = []network.Network{{Name: "acme", Probe: "dc01.acme.local:389"}}
+	cfg.Spaces[0].Network = "acme"
+	cfg.Experimental.Network = true
+	tr.seed(t, cfg)
+	if err := os.Remove(tr.ssh.SSHConfig); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(tr.ssh.SSHConfig, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tr.ssh.Aliases(); err == nil {
+		t.Skip("a directory as ssh_config reads without error here")
+	}
+	if n, ok, err := tr.cat.NetworkFor("web"); err != nil || ok {
+		t.Errorf("NetworkFor = %v, %v, %v, want none and no error", n, ok, err)
 	}
 }

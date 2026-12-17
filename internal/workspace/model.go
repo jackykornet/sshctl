@@ -496,7 +496,7 @@ func (m *Model) showSpaceOf(c *Connection) tea.Cmd {
 // open starts a new Session (tab) for alias running what l says, once its
 // Network answers (whenReachable), and shows any error on the status line.
 func (m *Model) open(alias string, l Launch) tea.Cmd {
-	return m.whenReachable(checkKey{checkTab, alias}, alias, orRefuse(func(m *Model) tea.Cmd {
+	return m.whenReachable(checkKey{kind: checkTab, alias: alias, launch: l}, alias, orRefuse(func(m *Model) tea.Cmd {
 		if err := m.openSession(alias, l); err != nil {
 			return m.setStatus(err.Error(), true)
 		}
@@ -562,7 +562,7 @@ func (m *Model) openGroup() tea.Cmd {
 	// A Group's Connections all need the Group's Network, so one probe
 	// answers for every one of them.
 	space := m.st.Space()
-	key := checkKey{checkGroup, catalog.CollapsedKey(space, group)}
+	key := checkKey{kind: checkGroup, alias: catalog.CollapsedKey(space, group)}
 	return m.whenReachable(key, members[0].Alias, orRefuse(func(m *Model) tea.Cmd {
 		if m.st.Space() != space {
 			return m.setStatus("group "+group+" not opened: the Space changed while its network was checked", true)
@@ -648,7 +648,12 @@ func (m *Model) reconnect() tea.Cmd {
 		return nil
 	}
 	sess := c.CurrentSession()
-	return m.whenReachable(checkKey{checkTab, c.Alias}, c.Alias, orRefuse(func(m *Model) tea.Cmd { return m.reconnectSession(c, sess) }))
+	return m.whenReachable(checkKey{kind: checkTab, alias: c.Alias, sess: sess}, c.Alias, orRefuse(func(m *Model) tea.Cmd {
+		if m.st.connectionOf(sess) == nil {
+			return nil // the tab was closed while its Network was checked
+		}
+		return m.reconnectSession(c, sess)
+	}))
 }
 
 // reconnectSession starts a new process in c's ended Session sess.

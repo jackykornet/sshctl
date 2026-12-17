@@ -50,7 +50,9 @@ func (c *Catalog) Networks() ([]Network, error) {
 // Space's (see Snapshot.Network). It reports false when none applies,
 // whenever the Experimental feature network is off, so nothing is checked,
 // and for a name that is no Connection (neither in ssh_config nor in
-// sshctl's metadata), as sshctl -c reaches: it belongs to no Space.
+// sshctl's metadata), as sshctl -c reaches: it belongs to no Space. An
+// alias without metadata needs ssh_config's aliases; when they cannot be
+// read, it reports none rather than refuse to connect.
 func (c *Catalog) NetworkFor(alias string) (Network, bool, error) {
 	cfg, err := config.Load(c.configPath, c.legacy)
 	if err != nil || !cfg.Experimental.On(config.FeatureNetwork) {
@@ -58,9 +60,11 @@ func (c *Catalog) NetworkFor(alias string) (Network, bool, error) {
 	}
 	m, known := cfg.Connections[alias]
 	if !known {
+		// ssh_config that cannot be read checks nothing, so ssh runs and
+		// reports it, as before Networks.
 		aliases, err := c.ssh.Aliases()
 		if err != nil || !slices.Contains(aliases, alias) {
-			return Network{}, false, err
+			return Network{}, false, nil
 		}
 	}
 	n, ok := config.NetworkFor(cfg.Spaces, cfg.Groups, cfg.Networks, m.Space, m.Group)
