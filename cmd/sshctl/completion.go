@@ -9,6 +9,7 @@ import (
 
 	"github.com/sshctl/sshctl/internal/catalog"
 	"github.com/sshctl/sshctl/internal/config"
+	"github.com/sshctl/sshctl/internal/network"
 )
 
 // completeCommand is the hidden command the completion scripts run as
@@ -191,7 +192,8 @@ func optionValues(snap catalog.Snapshot, name string, opts map[string]string) []
 // arguments: Connection aliases for <alias>, Space names for <space>, Group
 // names for <group> (in the Space --space names, if given), the
 // Experimental features for <feature>, none and the Indicator colors for
-// <color|none>, and the words of a literal such as
+// <color|none>, Network names for <network> (and none, inherit where the
+// placeholder says), and the words of a literal such as
 // enable|disable. Anything else, such as a path, has none.
 func placeholderValues(snap catalog.Snapshot, p string, opts map[string]string) []string {
 	switch p {
@@ -218,6 +220,18 @@ func placeholderValues(snap catalog.Snapshot, p string, opts map[string]string) 
 		return out
 	case "<feature>":
 		return slices.Clone(config.Features)
+	case "<network>", "<network|none>", "<network|none|inherit>":
+		var out []string
+		for _, n := range snap.Networks {
+			out = append(out, n.Name)
+		}
+		switch p {
+		case "<network|none>":
+			out = append(out, network.None)
+		case "<network|none|inherit>":
+			out = append(out, network.None, network.Inherit)
+		}
+		return out
 	case "<color|none>":
 		return append([]string{config.ColorNone}, config.Colors...)
 	}

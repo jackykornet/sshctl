@@ -3,10 +3,12 @@ package main
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 
 	"github.com/sshctl/sshctl/internal/catalog"
+	"github.com/sshctl/sshctl/internal/network"
 	"github.com/sshctl/sshctl/internal/platform"
 )
 
@@ -75,16 +77,59 @@ func (a *app) groupConnect(space spaceOption, in input) error {
 		}
 		return fmt.Errorf("group %q has no Connections", group)
 	}
+	reachable, skipped := a.reachable(snap, names)
 	open := a.openTerminal
 	if open == nil {
 		open = platform.OpenSSH
 	}
-	for _, n := range names {
+	for _, n := range reachable {
 		if err := open(n, snap.SpaceIdentity(ref)); err != nil {
 			return err
 		}
 	}
+	for _, err := range skipped {
+		fmt.Fprintln(a.err, "sshctl: skipped "+err.Error())
+	}
+	if len(skipped) > 0 {
+		return fmt.Errorf("skipped %d of %d Connections: their network is down", len(skipped), len(names))
+	}
 	return nil
+}
+
+// reachable splits aliases into those whose Network answers or that need
+// none, and the errors of those whose Network is down. It probes each
+// Network once, all at once, before any window opens. While the
+// Experimental feature network is off, every alias is reachable.
+func (a *app) reachable(snap catalog.Snapshot, aliases []string) (ok []string, skipped []error) {
+	if !snap.Experimental.On(catalog.FeatureNetwork) {
+		return aliases, nil
+	}
+	needs := map[string]network.Network{}
+	var networks []network.Network
+	for _, alias := range aliases {
+		e, _ := snap.Entry(alias)
+		if n, has := snap.Network(e.Space, e.Group); has {
+			if !slices.ContainsFunc(networks, func(m network.Network) bool { return m.Name == n.Name }) {
+				networks = append(networks, n)
+			}
+			needs[alias] = n
+		}
+	}
+	errs := probeAll(a.prober(), networks)
+	down := map[string]error{}
+	for i, n := range networks {
+		if errs[i] != nil {
+			down[n.Name] = errors.Unwrap(errs[i])
+		}
+	}
+	for _, alias := range aliases {
+		if n, has := needs[alias]; has && down[n.Name] != nil {
+			skipped = append(skipped, &network.DownError{Alias: alias, Network: n, Err: down[n.Name]})
+			continue
+		}
+		ok = append(ok, alias)
+	}
+	return ok, skipped
 }
 
 // withGroup finds the Group arg (see findGroup) and runs do with its Space,
@@ -152,7 +197,7 @@ func (a *app) groupList(space spaceOption, in input) error {
 		for _, s := range spaces {
 			for i, name := range snap.GroupNames(s.ref) {
 				k := groupKey{s.ref, name}
-				groups = append(groups, groupJSON{Space: s.name, Number: i + 1, Name: name, Connections: members[k], Dotfiles: records[k].Dotfiles, Color: records[k].Color})
+				groups = append(groups, groupJSON{Space: s.name, Number: i + 1, Name: name, Connections: members[k], Dotfiles: records[k].Dotfiles, Color: records[k].Color, Network: records[k].Network})
 			}
 		}
 		return a.writeJSON(groups)
@@ -165,7 +210,7 @@ func (a *app) groupList(space spaceOption, in input) error {
 		for i, name := range snap.GroupNames(s.ref) {
 			k := groupKey{s.ref, name}
 			g := records[k]
-			fmt.Fprintf(a.out, "%s%-2d %-20s %-2d %s%s\n", prefix, i+1, name, members[k], describeDotfiles(g.Dotfiles), colorTag(g.Color))
+			fmt.Fprintf(a.out, "%s%-2d %-20s %-2d %s%s%s\n", prefix, i+1, name, members[k], describeDotfiles(g.Dotfiles), colorTag(g.Color), networkTag(g.Network))
 		}
 	}
 	return nil

@@ -64,9 +64,9 @@ func TestGroupListJSONShowsEveryGroupWithItsSpace(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []any{
-		map[string]any{"space": "home", "number": 1.0, "name": "prod", "connections": 1.0, "dotfiles": "https://example.com/d.git", "color": "red"},
-		map[string]any{"space": "acme", "number": 1.0, "name": "prod", "connections": 1.0, "dotfiles": "", "color": ""},
-		map[string]any{"space": "acme", "number": 2.0, "name": "data", "connections": 0.0, "dotfiles": "none", "color": ""},
+		map[string]any{"space": "home", "number": 1.0, "name": "prod", "connections": 1.0, "dotfiles": "https://example.com/d.git", "color": "red", "network": ""},
+		map[string]any{"space": "acme", "number": 1.0, "name": "prod", "connections": 1.0, "dotfiles": "", "color": "", "network": ""},
+		map[string]any{"space": "acme", "number": 2.0, "name": "data", "connections": 0.0, "dotfiles": "none", "color": "", "network": ""},
 	}
 	if got := decodeJSON(t, out.String()); !reflect.DeepEqual(got, want) {
 		t.Errorf("group list --json:\n%s\nwant:\n%v", out.String(), want)
@@ -95,9 +95,9 @@ func TestSpaceListJSONShowsEverySpace(t *testing.T) {
 		}
 	}
 	want := []any{
-		map[string]any{"number": 1.0, "name": "home", "default": true, "groups": 1.0, "connections": 3.0, "color": "", "dotfiles": "", "identity": ""},
-		map[string]any{"number": 2.0, "name": "acme", "default": false, "groups": 2.0, "connections": 1.0, "color": "magenta", "dotfiles": "https://example.com/acme.git", "identity": key},
-		map[string]any{"number": 4.0, "name": "empty", "default": false, "groups": 0.0, "connections": 0.0, "color": "", "dotfiles": "", "identity": ""},
+		map[string]any{"number": 1.0, "name": "home", "default": true, "groups": 1.0, "connections": 3.0, "color": "", "dotfiles": "", "identity": "", "network": ""},
+		map[string]any{"number": 2.0, "name": "acme", "default": false, "groups": 2.0, "connections": 1.0, "color": "magenta", "dotfiles": "https://example.com/acme.git", "identity": key, "network": ""},
+		map[string]any{"number": 4.0, "name": "empty", "default": false, "groups": 0.0, "connections": 0.0, "color": "", "dotfiles": "", "identity": "", "network": ""},
 	}
 	if got := decodeJSON(t, out.String()); !reflect.DeepEqual(got, want) {
 		t.Errorf("space list --json:\n%s\nwant:\n%v", out.String(), want)

@@ -62,6 +62,13 @@ type Options struct {
 	// update.Interval. When nil (workspace.updateCheck is false), there is
 	// no check and no update is shown. Tests never reach the network.
 	Latest func() (string, error)
+	// Network returns the check of the Network (ADR-0014) alias needs, and
+	// false when none applies, as while the Experimental feature is off.
+	// Every tab that opens or reconnects, and every tunnel that starts, waits
+	// for its probe, which runs off the Bubble Tea loop; when it does not
+	// answer, no tab opens and the tunnel fails with its error. When nil,
+	// nothing is checked (tests: no probe reaches the network).
+	Network func(alias string) (NetworkCheck, bool)
 }
 
 type focus int
@@ -86,6 +93,9 @@ type Model struct {
 	// features says which Experimental features are on, as of the last
 	// Snapshot.
 	features catalog.Experimental
+	// networks are the Networks of the last Snapshot, which the Network
+	// prompt offers.
+	networks []catalog.Network
 	ev       *events
 	sessions *sessions
 	// tunnels are the Connections' Tunnels running in the background, from
@@ -157,7 +167,7 @@ func New(opts Options) (*Model, error) {
 	st.SetGroups(snap.Groups)
 	st.SetSpace(snap.ActiveSpace)
 	st.RestoreCollapsed(snap.Collapsed)
-	m := &Model{opts: opts, st: st, endpoints: map[string]endpoint{}, identities: selectedIdentities(snap), features: snap.Experimental, ev: newEvents()}
+	m := &Model{opts: opts, st: st, endpoints: map[string]endpoint{}, identities: selectedIdentities(snap), features: snap.Experimental, networks: snap.Networks, ev: newEvents()}
 	m.sessions = &sessions{
 		st:         st,
 		ev:         m.ev,
@@ -237,6 +247,8 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 			return tea.Batch(m.setStatus(r.alias+" tunnel failed: "+r.err, true), m.ev.listen())
 		}
 		return m.ev.listen()
+	case networkCheckedMsg:
+		return m.networkChecked(msg)
 	case endpointMsg:
 		m.endpoints[msg.alias] = endpoint{done: true, text: msg.text}
 		return m.ev.listen()
@@ -477,13 +489,15 @@ func (m *Model) showSpaceOf(c *Connection) tea.Cmd {
 	return cmd
 }
 
-// open starts a new Session (tab) for alias running what l says, and shows
-// any error on the status line.
+// open starts a new Session (tab) for alias running what l says, once its
+// Network answers (whenReachable), and shows any error on the status line.
 func (m *Model) open(alias string, l Launch) tea.Cmd {
-	if err := m.openSession(alias, l); err != nil {
-		return m.setStatus(err.Error(), true)
-	}
-	return nil
+	return m.whenReachable(alias, orRefuse(func(m *Model) tea.Cmd {
+		if err := m.openSession(alias, l); err != nil {
+			return m.setStatus(err.Error(), true)
+		}
+		return nil
+	}))
 }
 
 // openSession starts a new Session (tab) for alias. When the Session cannot
@@ -533,6 +547,16 @@ func (m *Model) openGroup() tea.Cmd {
 	if len(members) == 0 {
 		return m.setStatus("nothing to open in group "+group, false)
 	}
+	// A Group's Connections all need the Group's Network, so one probe
+	// answers for every one of them.
+	return m.whenReachable(members[0].Alias, orRefuse(func(m *Model) tea.Cmd {
+		return m.openMembers(group, members)
+	}))
+}
+
+// openMembers opens a Session for each of group's members, as openGroup
+// says.
+func (m *Model) openMembers(group string, members []*Connection) tea.Cmd {
 	var opened []string
 	var failed []*startError
 	var other error // e.g. a History error; the Session still opened
@@ -594,13 +618,20 @@ func plural(n int, noun string) string {
 	return fmt.Sprintf("%d %ss", n, noun)
 }
 
-// reconnect starts a new process in the current tab after its Session ended.
+// reconnect starts a new process in the current tab after its Session
+// ended, once its Network answers (whenReachable).
 func (m *Model) reconnect() tea.Cmd {
 	c := m.st.Active()
 	if c == nil || !c.CurrentSession().Ended {
 		return nil
 	}
-	if err := m.sessions.reconnect(c.CurrentSession()); err != nil {
+	sess := c.CurrentSession()
+	return m.whenReachable(c.Alias, orRefuse(func(m *Model) tea.Cmd { return m.reconnectSession(c, sess) }))
+}
+
+// reconnectSession starts a new process in c's ended Session sess.
+func (m *Model) reconnectSession(c *Connection, sess *Session) tea.Cmd {
+	if err := m.sessions.reconnect(sess); err != nil {
 		if errors.Is(err, ErrOrphaned) {
 			return m.setStatus(c.Alias+" is missing from ssh_config", true)
 		}
@@ -667,6 +698,7 @@ func (m *Model) reload(alias, status string) tea.Cmd {
 	m.st.SetGroups(snap.Groups)
 	m.identities = selectedIdentities(snap)
 	m.features = snap.Experimental
+	m.networks = snap.Networks
 	if alias != "" {
 		m.st.SetCursor(alias)
 	}

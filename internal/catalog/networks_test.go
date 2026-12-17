@@ -1,0 +1,155 @@
+package catalog
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/sshctl/sshctl/internal/config"
+	"github.com/sshctl/sshctl/internal/network"
+)
+
+func TestNetworkResolvesGroupThenSpaceThenNone(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		space, group string
+		grouped      bool
+		want         string // "" for none
+	}{
+		{"group wins", "acme", "globex", true, "globex"},
+		{"a group that inherits uses the space", "acme", "", true, "acme"},
+		{"a group that says none wins", "acme", "none", true, ""},
+		{"ungrouped uses the space", "acme", "globex", false, "acme"},
+		{"nothing set is none", "", "", true, ""},
+		{"a name with no record counts as none", "", "gone", true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := newTree(t, true, "Host web\n")
+			cfg := config.New()
+			cfg.Networks = []network.Network{{Name: "acme", Probe: "dc01.acme.local:389"}, {Name: "globex", Probe: "10.0.0.1:22"}}
+			cfg.Spaces = append(cfg.Spaces, config.Space{Name: "work", Number: 2, Network: tc.space})
+			cfg.Groups = []config.Group{{Name: "prod", Space: "work", Network: tc.group}}
+			group := ""
+			if tc.grouped {
+				group = "prod"
+			}
+			cfg.Connections["web"] = config.Connection{Alias: "web", Space: "work", Group: group}
+			tr.seed(t, cfg)
+			snap, err := tr.cat.Snapshot()
+			if err != nil {
+				t.Fatal(err)
+			}
+			n, ok := snap.Network("work", group)
+			if got := n.Name; got != tc.want || ok != (tc.want != "") {
+				t.Errorf("Network = %q, %v, want %q", got, ok, tc.want)
+			}
+		})
+	}
+}
+
+// TestNetworkForNeedsTheFeature: with the Experimental feature off, no
+// Connection needs a Network, so nothing is checked.
+func TestNetworkForNeedsTheFeature(t *testing.T) {
+	tr := newTree(t, true, "Host web\n")
+	cfg := config.New()
+	cfg.Networks = []network.Network{{Name: "acme", Probe: "dc01.acme.local:389"}}
+	cfg.Spaces[0].Network = "acme"
+	tr.seed(t, cfg)
+	if _, ok, err := tr.cat.NetworkFor("web"); err != nil || ok {
+		t.Fatalf("NetworkFor(feature off) = %v, %v, want none", ok, err)
+	}
+	if err := tr.cat.SetFeature(FeatureNetwork, true); err != nil {
+		t.Fatal(err)
+	}
+	n, ok, err := tr.cat.NetworkFor("web")
+	if err != nil || !ok || n.Name != "acme" {
+		t.Fatalf("NetworkFor(feature on) = %v, %v, %v, want acme", n, ok, err)
+	}
+}
+
+func TestAddEditRenameRemoveNetwork(t *testing.T) {
+	tr := newTree(t, true, "")
+	cat := tr.cat
+	if err := cat.AddNetwork("acme", "dc01.acme.local:389"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cat.AddNetwork("acme", "other:22"); !errors.Is(err, ErrNetworkExists) {
+		t.Errorf("AddNetwork(taken) = %v, want ErrNetworkExists", err)
+	}
+	if err := cat.AddNetwork("none", "other:22"); !errors.Is(err, network.ErrName) {
+		t.Errorf("AddNetwork(none) = %v, want network.ErrName", err)
+	}
+	if err := cat.AddNetwork("globex", "nohost"); !errors.Is(err, network.ErrProbe) {
+		t.Errorf("AddNetwork(bad probe) = %v, want network.ErrProbe", err)
+	}
+	if err := cat.EditNetwork("acme", "10.20.0.5:22"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cat.EditNetwork("gone", "10.20.0.5:22"); !errors.Is(err, ErrUnknownNetwork) {
+		t.Errorf("EditNetwork(gone) = %v, want ErrUnknownNetwork", err)
+	}
+	if err := cat.AddGroup("", "prod"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cat.SetGroupNetwork("", "prod", "acme"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cat.SetSpaceNetwork("", "acme"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cat.RenameNetwork("acme", "acme-vpn"); err != nil {
+		t.Fatal(err)
+	}
+	cfg := tr.config(t)
+	if want := []network.Network{{Name: "acme-vpn", Probe: "10.20.0.5:22"}}; !slices.Equal(cfg.Networks, want) {
+		t.Errorf("Networks = %v, want %v", cfg.Networks, want)
+	}
+	if g, s := cfg.Groups[0].Network, cfg.Spaces[0].Network; g != "acme-vpn" || s != "acme-vpn" {
+		t.Errorf("after rename, group and space name %q and %q, want acme-vpn", g, s)
+	}
+	err := cat.RemoveNetwork("acme-vpn")
+	if !errors.Is(err, ErrNetworkInUse) || !strings.Contains(err.Error(), "group prod") || !strings.Contains(err.Error(), "space default") {
+		t.Errorf("RemoveNetwork(in use) = %v, want ErrNetworkInUse naming both users", err)
+	}
+	if err := cat.SetGroupNetwork("", "prod", network.None); err != nil {
+		t.Fatal(err)
+	}
+	if err := cat.SetSpaceNetwork("", network.None); err != nil {
+		t.Fatal(err)
+	}
+	if err := cat.RemoveNetwork("acme-vpn"); err != nil {
+		t.Fatal(err)
+	}
+	cfg = tr.config(t)
+	if len(cfg.Networks) != 0 || cfg.Spaces[0].Network != "" || cfg.Groups[0].Network != network.None {
+		t.Errorf("after remove: networks %v, space %q, group %q", cfg.Networks, cfg.Spaces[0].Network, cfg.Groups[0].Network)
+	}
+}
+
+func TestSetNetworkRefusesAnUnknownOne(t *testing.T) {
+	tr := newTree(t, true, "")
+	if err := tr.cat.AddGroup("", "prod"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tr.cat.SetGroupNetwork("", "prod", "gone"); !errors.Is(err, ErrUnknownNetwork) {
+		t.Errorf("SetGroupNetwork(gone) = %v, want ErrUnknownNetwork", err)
+	}
+	if err := tr.cat.SetSpaceNetwork("", "gone"); !errors.Is(err, ErrUnknownNetwork) {
+		t.Errorf("SetSpaceNetwork(gone) = %v, want ErrUnknownNetwork", err)
+	}
+}
+
+func TestUnknownNetworkIsANotice(t *testing.T) {
+	tr := newTree(t, true, "")
+	cfg := config.New()
+	cfg.Spaces[0].Network = "gone"
+	tr.seed(t, cfg)
+	got := tr.config(t)
+	if len(got.Notices) != 1 || !strings.Contains(got.Notices[0], `needs network "gone"`) {
+		t.Errorf("Notices = %q, want one about network gone", got.Notices)
+	}
+	if got.Spaces[0].Network != "gone" {
+		t.Errorf("Load dropped the unknown network: %q", got.Spaces[0].Network)
+	}
+}

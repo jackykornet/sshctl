@@ -142,12 +142,11 @@ var bindings = []binding{
 		features: []string{catalog.FeatureBootstrap, catalog.FeatureProvision},
 	},
 	{
-		keys: keysIn(inPrefix, followCursor(func(m *Model, _ tea.KeyPressMsg) tea.Cmd { return m.openGroup() }), "g"),
-		help: "open the connection's group as tabs",
-	},
-	{
-		keys: keysIn(inPrefix, followCursor(func(m *Model, _ tea.KeyPressMsg) tea.Cmd { return m.startMove() }), "m"),
-		help: "move a connection to a group (or drag it)",
+		// Folded into one line so the help screen fits 80x24.
+		keys: each(inPrefix,
+			on("g", followCursor(func(m *Model, _ tea.KeyPressMsg) tea.Cmd { return m.openGroup() })),
+			on("m", followCursor(func(m *Model, _ tea.KeyPressMsg) tea.Cmd { return m.startMove() }))),
+		help: "open the group as tabs / move to a group (or drag)",
 	},
 	{
 		keys:       both(on("t", tunnelKey).as("tunnels")),
@@ -158,6 +157,11 @@ var bindings = []binding{
 		keys: both(crud...),
 		// Color shares the line so the help screen fits 80x24.
 		help: "add / edit / delete connection or group / group color",
+	},
+	{
+		keys:     both(on("N", networkKey).as("network")),
+		help:     "set the group's or Space's network",
+		features: []string{catalog.FeatureNetwork},
 	},
 	{
 		// Folded into one line so the help screen fits 80x24. r and x

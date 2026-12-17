@@ -29,6 +29,9 @@ func (a *app) tunnelRun(in input) error {
 	if len(tunnels) == 0 {
 		return fmt.Errorf("%s has no tunnels; add one with: sshctl tunnel add %s %s", alias, alias, tunnel.SpecSyntax)
 	}
+	if err := a.checkNetwork(alias); err != nil {
+		return err
+	}
 	key, err := a.identityFor(alias)
 	if err != nil {
 		return err

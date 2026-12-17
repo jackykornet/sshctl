@@ -7,6 +7,7 @@ How to use sshctl once it is installed. To install it, see [Install](install.md)
   - [Experimental features](#experimental-features)
   - [Bootstrap](#bootstrap)
   - [Provision](#provision)
+  - [Networks](#networks)
 - [Shell completion](#shell-completion)
 - [Workspace](#workspace)
   - [Spaces](#spaces)
@@ -44,6 +45,7 @@ sshctl space delete <space>
 sshctl space move <space> <number>
 sshctl space color <space> <color|none>
 sshctl space dotfiles <space> [<url|none> | --unset]
+sshctl space network <space> <network|none>
 sshctl group [--space <space>] list [--json]
 sshctl group [--space <space>] add <name>
 sshctl group [--space <space>] rename <group> <new>
@@ -51,6 +53,13 @@ sshctl group [--space <space>] delete <group> [--yes]
 sshctl group [--space <space>] move <group> <position>
 sshctl group [--space <space>] connect <group>
 sshctl group [--space <space>] color <group> <color|none>
+sshctl group [--space <space>] network <group> <network|none|inherit>
+sshctl network list [--json]
+sshctl network add <name> <host:port>
+sshctl network edit <network> <host:port>
+sshctl network rename <network> <new>
+sshctl network remove <network>
+sshctl network check [<network>]
 sshctl history
 sshctl key list
 sshctl key use [--space <space>] <key-path|none>
@@ -106,8 +115,8 @@ Spaces keep Connections apart, for example one per customer or project. Every Gr
 | Command | Fields |
 | --- | --- |
 | `list --json` | `alias`, `description`, `space`, `group`, `orphaned` (an Orphaned connection, shown as `(missing)`), `shadowedByCommand` (the alias is a built-in command name, reached with `sshctl -c`) |
-| `group list --json` | `space`, `number` (its position in the Space, from 1), `name`, `connections` (Orphaned ones included), `dotfiles`, `color` (its own [Indicator color](#indicator-colors), or `""`) |
-| `space list --json` | `number` (`null` for a Space without one), `name`, `default`, `groups`, `connections` (Orphaned ones included), `color` (its [Indicator color](#indicator-colors), or `""`), `dotfiles`, `identity` (the Space's own Selected identity, a key path, or `""`) |
+| `group list --json` | `space`, `number` (its position in the Space, from 1), `name`, `connections` (Orphaned ones included), `dotfiles`, `color` (its own [Indicator color](#indicator-colors), or `""`), `network` (the [Network](#networks) it chooses, `"none"`, or `""` when it uses its Space's) |
+| `space list --json` | `number` (`null` for a Space without one), `name`, `default`, `groups`, `connections` (Orphaned ones included), `color` (its [Indicator color](#indicator-colors), or `""`), `dotfiles`, `identity` (the Space's own Selected identity, a key path, or `""`), `network` (the [Network](#networks) its Connections need, or `""`) |
 | `info <alias>` | `alias`, `space`, `group`, `description`, `managed` (its Host block is in `~/.ssh/sshctl_config`), `orphaned`, `identity` (the Selected identity `sshctl <alias>` uses: its Space's, else the global one, or `""` when OpenSSH chooses keys) |
 
 ```sh
@@ -116,17 +125,19 @@ sshctl list --json | jq -r '.[] | select(.space == "acme") | .alias'
 
 ### Experimental features
 
-Bootstrap and Provision are not fully tested yet, so they start off. Turn one on before you use it:
+Bootstrap, Provision and [Networks](#networks) are not fully tested yet, so they start off. Turn one on before you use it:
 
 ```sh
 sshctl experimental enable bootstrap
 sshctl experimental enable provision
+sshctl experimental enable network
 sshctl experimental list
 bootstrap  on
 provision  on
+network    on
 ```
 
-While a feature is off, its commands (`bootstrap`; `provision`, `provision default` and `space dotfiles`) and its Workspace keys refuse with `Bootstrap is experimental and off. Turn it on with: sshctl experimental enable bootstrap` and change nothing, and the help (`sshctl --help`, the Workspace's `?`) marks it `(experimental, off)`. `sshctl experimental disable <feature>` turns it off again. The setting is `"experimental": { "bootstrap": true, "provision": true }` in `config.json`, so it is synced with the rest of your config and holds on every machine. A running Workspace sees a change after `^B r`.
+While a feature is off, its commands (`bootstrap`; `provision`, `provision default` and `space dotfiles`; `network`, `space network` and `group network`) and its Workspace keys refuse with `Bootstrap is experimental and off. Turn it on with: sshctl experimental enable bootstrap` and change nothing, and the help (`sshctl --help`, the Workspace's `?`) marks it `(experimental, off)`. `sshctl experimental disable <feature>` turns it off again. The setting is `"experimental": { "bootstrap": true, "provision": true, "network": true }` in `config.json`, so it is synced with the rest of your config and holds on every machine. A running Workspace sees a change after `^B r`.
 
 ### Bootstrap
 
@@ -160,6 +171,41 @@ group lab: none (Provision refused)
 ```
 
 The first time you provision with no repo set, sshctl asks for one (`Dotfiles repo URL`), then asks where to keep it: `Save for: (g)lobal, (r) group <name>, (o)nce` (`r` is offered only for a Connection in a Group). `o` uses it this time only. Typing `none` refuses Provision: with `g` or `r` it saves that setting, and with `o` it only stops. With no answer, Provision stops and saves nothing.
+
+### Networks
+
+Networks are an [Experimental feature](#experimental-features): turn them on with `sshctl experimental enable network` first. While the feature is off, nothing is checked.
+
+Some hosts can only be reached on a customer's network: at their office, or over their VPN. When you are on neither, `ssh` waits for a slow timeout before it fails. A **Network** tells sshctl how to find out first: it has a name and a probe, a `host:port` that answers only on that network, such as the customer's domain controller. Before sshctl starts `ssh` to a Connection that needs a Network, it opens a TCP connection to the probe, waiting at most 2 seconds. If the probe answers, sshctl connects as usual. If not, it stops at once:
+
+```text
+sshctl web01
+sshctl: web01 needs network acme: dc01.acme.local:389 does not answer
+```
+
+sshctl only checks: it never starts or stops a VPN. There is no way to skip the check from sshctl; plain `ssh web01` still connects.
+
+Prefer a host name that resolves only through the customer's own DNS, such as `dc01.acme.local:389`, over an address: two customers can use the same addresses behind different VPNs, and an address could answer on the wrong one. Pick a port the host always listens on.
+
+```sh
+sshctl network add acme dc01.acme.local:389
+sshctl space network acme-space acme      # every Connection in the Space
+sshctl group network lab globex           # a Group that needs another one
+sshctl group network public none          # a Group that needs none
+sshctl network check
+acme                 up
+globex               down: 10.9.0.1:22 does not answer
+```
+
+A Space or a Group chooses the Network its Connections need; a single Connection has no Network of its own, so put a Connection that needs a different one in its own Group. A Group chooses a Network, `none`, or `inherit` (the default), which uses its Space's; a Space chooses a Network or `none` (the default). An ungrouped Connection uses its Space's.
+
+- `network add <name> <host:port>` saves a Network, `network edit` changes its probe, `network rename` renames it (Spaces and Groups that need it follow) and `network remove` deletes one that no Space or Group needs; otherwise it names them. A name may not be `none`, `inherit`, only digits, or contain spaces or `/`. Write an IPv6 address in brackets: `[fd00::5]:22`.
+- `network list` shows each Network's probe and what needs it; `network check` probes one Network, or all of them at once, and exits with 1 if any is down. `space list` and `group list` end a line with `network acme` (or `network none`).
+- Every way sshctl starts `ssh` checks first: `sshctl <alias>`, `sshctl tunnel <alias>`, `bootstrap` and `provision` stop with the message and exit with 1. `group connect` probes each Network once, before any window opens, then opens the Connections whose Network answers, lists those it skipped, and exits with 1 if it skipped any.
+- In the Workspace, opening a tab (with `Enter`, a new tab, prefix `g`, an Action or a reconnect) waits for the probe, and the status line says `web01: checking network acme…`. When the probe does not answer, no tab opens and the status line shows why. A tunnel whose Network does not answer is listed as failed (`✕`) with the same message. A Connection that needs no Network opens at once, as before.
+- `N` in the Workspace chooses the Network of the Group under the cursor (or of the connection's Group, or prefix `N` from the pane for the active connection's), on the status line as `C` chooses a color: `group lab network: inherit none acme globex`. An ungrouped connection or the `ungrouped` header sets the Space's, and `N` in the Space picker sets the Space under the cursor's. Networks themselves are added and changed only with `sshctl network`.
+
+Networks are stored in `config.json`, so they sync with the rest of your Spaces and Groups. To get the same check with plain `ssh` too, see [Checking for a VPN before connecting](#checking-for-a-vpn-before-connecting).
 
 ## Shell completion
 
@@ -235,7 +281,7 @@ Keys go to the remote session. Workspace commands start with the prefix key (`Ct
 
 The list shows one Space at a time, the active Space: its groups and connections only. Sessions in other Spaces keep running. Each Space has a fixed number from 1 to 9, which it keeps until you change it: deleting a Space leaves its number free, and no other Space is renumbered. With more than one Space, a Space bar across the top shows each Space as `[1] homelab  [2] customer1`: the active Space in the accent colour, a Space with a live session in normal text, an idle one dimmed. When the names do not fit, it shows all nine numbers instead, `[1] [2] [3] … [9]`, a free number fainter still (the gaps close up, `[1][2][3]`, when even that is too wide). Press `1`–`9` in the list, or the prefix and then `1`–`9` in the terminal, to switch; each Space comes back with the connection it showed before. A free number switches nothing, and the status line says so (`no Space 3`). The active Space is remembered between runs on this machine, starting in the default Space. New connections and groups go into the active Space, and group numbers count within it. With more than one Space, the filter searches every Space: a match from another Space shows where it lives, `acme › prod › web01` (`acme › web01` when ungrouped; a narrow list shortens the path, never the alias), and opening or acting on it switches to that Space.
 
-`P` in the list opens the Space picker in the right-hand pane: one row per number, `[2] customer1`, with a free number shown dimmed as `[3] empty`. Spaces without a number, from an older config with ten or more, are listed below the nine rows. `Enter` switches to the Space under the cursor. `a` adds a Space: on a free row it takes that row's number, on a row in use the lowest free number. `e` renames the Space, and `d` deletes it (only an empty Space other than the default Space, asking first) and leaves its row empty. `Shift+↑`/`Shift+↓` (or `K`/`J`) moves the Space to the next number up or down, swapping with the Space there if the number is taken. `C` sets the Space's [Indicator color](#indicator-colors). Manage Spaces from the command line with `sshctl space`.
+`P` in the list opens the Space picker in the right-hand pane: one row per number, `[2] customer1`, with a free number shown dimmed as `[3] empty`. Spaces without a number, from an older config with ten or more, are listed below the nine rows. `Enter` switches to the Space under the cursor. `a` adds a Space: on a free row it takes that row's number, on a row in use the lowest free number. `e` renames the Space, and `d` deletes it (only an empty Space other than the default Space, asking first) and leaves its row empty. `Shift+↑`/`Shift+↓` (or `K`/`J`) moves the Space to the next number up or down, swapping with the Space there if the number is taken. `C` sets the Space's [Indicator color](#indicator-colors), and `N` the [Network](#networks) its Connections need. Manage Spaces from the command line with `sshctl space`.
 
 ### Keys in the Workspace
 
@@ -321,7 +367,7 @@ The only SSH config sshctl writes is `~/.ssh/sshctl_config` (owner-only), plus t
 
 ### Checking for a VPN before connecting
 
-Hosts that are only reachable over a VPN time out slowly when the VPN is down. OpenSSH can check first and stop at once with a clear message, through a `Match exec` block in your own `~/.ssh/config`. sshctl needs no setting for this: `sshctl <alias>`, `group connect`, Tunnels and the Workspace's tabs all run `ssh`, which reads the block.
+Hosts that are only reachable over a VPN time out slowly when the VPN is down. sshctl can check first with a [Network](#networks), but only when sshctl starts `ssh`. OpenSSH itself can check too and stop at once with a clear message, through a `Match exec` block in your own `~/.ssh/config`, which then also applies to plain `ssh`. sshctl needs no setting for this: `sshctl <alias>`, `group connect`, Tunnels and the Workspace's tabs all run `ssh`, which reads the block.
 
 Give each VPN a block of its own, and match it by alias. Put the blocks after the `Include sshctl_config` line, because sshctl only counts an `Include` that comes before the first `Host` or `Match`:
 

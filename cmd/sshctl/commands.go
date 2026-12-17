@@ -12,6 +12,7 @@ import (
 
 	"github.com/sshctl/sshctl/internal/catalog"
 	"github.com/sshctl/sshctl/internal/config"
+	"github.com/sshctl/sshctl/internal/network"
 	"github.com/sshctl/sshctl/internal/openssh"
 )
 
@@ -31,6 +32,9 @@ type app struct {
 	// httpClient is what the Update check asks GitHub with; nil means
 	// update.Latest's default. Tests point it at a test server.
 	httpClient *http.Client
+	// probe is how a Network is checked before ssh starts; nil means
+	// network.Probe. Tests replace it.
+	probe network.Prober
 }
 
 func run(args []string, in io.Reader, out, errOut io.Writer) error {
@@ -167,6 +171,7 @@ var commands = []command{
 		{sub: "move", args: "<space> <number>", help: "Give a Space a number, swapping with the Space\nthat has it; <space> is a Space name or number", run: (*app).spaceMove},
 		{sub: "color", args: "<space> <color|none>", help: colorHelp("Space"), run: (*app).spaceColor},
 		{sub: "dotfiles", args: "<space> [<url|none> | --unset]", opts: []string{"unset"}, help: "Show or set a Space's dotfiles repo", feature: config.FeatureProvision, run: (*app).spaceDotfiles},
+		{sub: "network", args: "<space> <network|none>", help: "Set the Network a Space's Connections need", feature: config.FeatureNetwork, run: (*app).spaceNetwork},
 	}},
 	{name: "group", inSpace: true, spaceHelp: "Pick the Space for a group command;\n<group> is a Group name or number",
 		// group connect opens OS terminal windows (internal/platform),
@@ -179,7 +184,16 @@ var commands = []command{
 			{sub: "move", args: "<group> <position>", help: "Set a Group's position (its number)", run: inSpace((*app).groupMove)},
 			{sub: "connect", args: "<group>", help: "Open one terminal window per Connection in the\nGroup; for tabs, use prefix g in the Workspace", run: inSpace((*app).groupConnect)},
 			{sub: "color", args: "<group> <color|none>", help: colorHelp("Group"), run: inSpace((*app).groupColor)},
+			{sub: "network", args: "<group> <network|none|inherit>", help: "Set the Network a Group's Connections need;\ninherit (the default) uses its Space's", feature: config.FeatureNetwork, run: inSpace((*app).groupNetwork)},
 		}},
+	{name: "network", forms: []form{
+		{sub: "list", args: "[--json]", opts: []string{"json"}, help: "List Networks: name, probe, and what needs them", feature: config.FeatureNetwork, run: (*app).networkList},
+		{sub: "add", args: "<name> <host:port>", help: "Save a Network and the host:port that answers\nonly on it", feature: config.FeatureNetwork, run: (*app).networkAdd},
+		{sub: "edit", args: "<network> <host:port>", help: "Change a Network's probe", feature: config.FeatureNetwork, run: (*app).networkEdit},
+		{sub: "rename", args: "<network> <new>", help: "Rename a Network, and what needs it", feature: config.FeatureNetwork, run: (*app).networkRename},
+		{sub: "remove", args: "<network>", help: "Delete a Network no Space or Group needs", feature: config.FeatureNetwork, run: (*app).networkRemove},
+		{sub: "check", args: "[<network>]", help: "Probe a Network, or every one; exit 1 if any\nis down", feature: config.FeatureNetwork, run: (*app).networkCheck},
+	}},
 	{name: "history", forms: []form{
 		{help: "Show recent connections", run: (*app).history},
 	}},
@@ -204,7 +218,7 @@ var commands = []command{
 	}},
 	{name: "experimental", forms: []form{
 		{sub: "list", help: "Show which Experimental features are on", run: (*app).experimentalList},
-		{args: "enable|disable <feature>", help: "Turn bootstrap or provision on or off; they are\nnot fully tested yet and start off", run: (*app).experimentalSet},
+		{args: "enable|disable <feature>", help: "Turn bootstrap, provision or network on or off;\nthey are not fully tested yet and start off", run: (*app).experimentalSet},
 	}},
 	{name: "config", forms: []form{
 		{sub: "show", help: "Show paths and relevant SSH settings", run: (*app).showConfig},
@@ -572,6 +586,9 @@ func (a *app) connect(in input) error {
 	}
 	if alias == "" {
 		return errUsage
+	}
+	if err := a.checkNetwork(alias); err != nil {
+		return err
 	}
 	key, err := a.identityFor(alias)
 	if err != nil {

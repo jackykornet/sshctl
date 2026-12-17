@@ -59,6 +59,9 @@ func (a *app) bootstrap(alias string) error {
 	if e.Orphaned {
 		return fmt.Errorf("%s is missing from ssh_config", alias)
 	}
+	if err := a.checkNetwork(alias); err != nil {
+		return err
+	}
 	ctx := context.Background()
 	key := snap.SpaceIdentity(e.Space)
 	if key == "" {
