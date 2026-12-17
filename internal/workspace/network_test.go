@@ -191,3 +191,95 @@ func TestNRefusesWhileTheFeatureIsOffOrThereIsNoNetwork(t *testing.T) {
 		t.Errorf("with the feature off: modal %T, status %q, want it refused", m.mode.modal, m.status)
 	}
 }
+
+func TestEnterTwiceWhileProbingOpensOneTab(t *testing.T) {
+	m, r, probes := newNetworkModel(t, true)
+	m.st.SetCursor("web")
+	first := press(m, keyEnter)
+	press(m, keyEnter)
+	if !strings.Contains(m.status, "still checking network acme") {
+		t.Errorf("status = %q, want the second Enter to say the probe is still running", m.status)
+	}
+	awaitNetwork(t, m, first)
+	if !slices.Equal(r.started(), []string{"web"}) || *probes != 1 {
+		t.Errorf("started %v after %d probes, want one tab after one probe", r.started(), *probes)
+	}
+	if c := m.st.Get("web"); len(c.Sessions) != 1 {
+		t.Errorf("web has %d tabs, want 1", len(c.Sessions))
+	}
+}
+
+func TestTAgainWhileProbingCancelsTheTunnelStart(t *testing.T) {
+	m, r, _ := newNetworkModel(t, true)
+	start := m.toggleTunnel("web")
+	if cmd := m.toggleTunnel("web"); !strings.Contains(m.status, "tunnel start cancelled") {
+		t.Fatalf("status = %q (cmd %v), want the start cancelled", m.status, cmd != nil)
+	}
+	awaitNetwork(t, m, start)
+	if len(r.calls) != 0 || m.tunnels.get("web") != nil {
+		t.Errorf("started %v, tunnel %+v, want nothing once cancelled", r.started(), m.tunnels.get("web"))
+	}
+}
+
+// TestALateAnswerOpensTheTabInItsOwnSpace: the user switched Space while
+// the probe ran, so the tab opens in its own Space without taking focus
+// or becoming the new Space's Active connection.
+func TestALateAnswerOpensTheTabInItsOwnSpace(t *testing.T) {
+	f := &fakeCatalog{entries: append(networkEntries(), Entry{Alias: "vps", Space: "vps"}), groups: []string{"prod"}, spaces: []Space{{Name: "vps"}}}
+	m, r := newRecordingCatalogModel(t, f)
+	m.opts.Network = func(alias string) (NetworkCheck, bool) {
+		return NetworkCheck{Name: "acme", Probe: func() error { return nil }}, alias == "web"
+	}
+	m.st.SetCursor("web")
+	cmd := press(m, keyEnter)
+	press(m, text("2")...)
+	awaitNetwork(t, m, cmd)
+	if !slices.Equal(r.started(), []string{"web"}) {
+		t.Fatalf("started %v, want web", r.started())
+	}
+	if m.st.Space() != "vps" || m.st.Active() != nil || m.focus != focusList {
+		t.Errorf("Space %q, active %v, focus %v, want vps with nothing active and the list focused", m.st.Space(), m.st.Active(), m.focus)
+	}
+	if !strings.Contains(m.status, "web: tab opened in space default") {
+		t.Errorf("status = %q, want it to say where the tab opened", m.status)
+	}
+	press(m, text("1")...)
+	if c := m.st.Active(); c == nil || c.Alias != "web" {
+		t.Errorf("back in Space 1, active = %v, want web", c)
+	}
+}
+
+func TestAnOrphanedConnectionIsNotProbed(t *testing.T) {
+	m, r := newRecordingCatalogModel(t, &fakeCatalog{entries: []Entry{{Alias: "gone", Orphaned: true}}})
+	probed := false
+	m.opts.Network = func(string) (NetworkCheck, bool) {
+		return NetworkCheck{Name: "acme", Probe: func() error { probed = true; return nil }}, true
+	}
+	m.st.SetCursor("gone")
+	press(m, keyEnter)
+	if probed || len(r.calls) != 0 || !strings.Contains(m.status, "missing from ssh_config") {
+		t.Errorf("probed %v, started %v, status %q, want no probe and the Orphaned message", probed, r.started(), m.status)
+	}
+}
+
+// TestNKeepsAMissingNetwork: a Network name with no record is offered as
+// it is, and the prompt starts on it, so Enter changes nothing; it opens
+// even when there is no Network to choose.
+func TestNKeepsAMissingNetwork(t *testing.T) {
+	m, r, _ := newNetworkModel(t, true)
+	r.groupNetworks = map[string]string{"prod": "oldvpn"}
+	m.reload("", "")
+	m.st.SetCursor("web")
+	press(m, text("N")...)
+	in, ok := m.mode.modal.(*networkInput)
+	if !ok {
+		t.Fatalf("modal = %T, want the Network prompt with no Networks but a missing one", m.mode.modal)
+	}
+	if status, _ := in.status(); !strings.Contains(status, "oldvpn (missing)") || in.choices[in.cursor] != "oldvpn" {
+		t.Errorf("prompt %q on %q, want it on oldvpn (missing)", status, in.choices[in.cursor])
+	}
+	press(m, keyEnter)
+	if len(r.networkOps) != 0 || m.mode.modal != nil {
+		t.Errorf("network ops %v, modal %T, want nothing saved and the prompt closed", r.networkOps, m.mode.modal)
+	}
+}

@@ -921,8 +921,12 @@ func (s *State) addSession(alias string, sess *Session) {
 	sess.N = c.nextN
 	c.Sessions = append(c.Sessions, sess)
 	c.Current = len(c.Sessions) - 1
-	s.active[s.space] = alias
-	s.SetCursor(alias)
+	// Its own Space: a tab whose Network answered after the user switched
+	// Space must not become another Space's Active connection.
+	s.active[c.Space] = alias
+	if c.Space == s.space {
+		s.SetCursor(alias)
+	}
 }
 
 // SelectTab moves the Active connection's current tab by delta, stopping at either end.

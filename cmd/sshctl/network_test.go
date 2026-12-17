@@ -249,3 +249,16 @@ func TestTheWorkspaceChecksTheSameNetwork(t *testing.T) {
 		t.Error("Network(web) with the feature off reports a check")
 	}
 }
+
+// TestConnectAnywayToANonConnectionChecksNoNetwork: sshctl -c reaches a
+// host that is no Connection, which is in no Space and so needs no
+// Network, even when the default Space needs one that is down.
+func TestConnectAnywayToANonConnectionChecksNoNetwork(t *testing.T) {
+	a, _, ran, probed := networkTree(t)
+	if err := a.execute([]string{"-c", "github.com"}); err != nil {
+		t.Fatalf("sshctl -c github.com = %v, want ssh run", err)
+	}
+	if len(*ran) != 1 || len(probed()) != 0 {
+		t.Errorf("ran %v and probed %v, want ssh run and nothing probed", *ran, probed())
+	}
+}

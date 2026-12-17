@@ -21,12 +21,30 @@ type NetworkCheck struct {
 	Probe func() error
 }
 
-// networkCheckedMsg is a Network's probe answering for alias: err is nil
-// when it answered. then carries on with what waited for the answer.
-type networkCheckedMsg struct {
+// checkKind is what waits for a Network's probe.
+type checkKind int
+
+const (
+	checkTab    checkKind = iota // a new tab or a reconnect
+	checkTunnel                  // a tunnel start
+	checkGroup                   // prefix g: a Group's tabs
+)
+
+// checkKey names a probe in flight: what waits for it, and the alias it
+// is for (for checkGroup, the Group's catalog.CollapsedKey).
+type checkKey struct {
+	kind  checkKind
 	alias string
-	err   error
-	then  func(m *Model, err error) tea.Cmd
+}
+
+// networkCheckedMsg is a Network's probe answering: err is nil when it
+// answered. then carries on with what waited for the answer.
+type networkCheckedMsg struct {
+	key checkKey
+	// id is the probe's, so an answer to a cancelled probe is dropped.
+	id   int
+	err  error
+	then func(m *Model, err error) tea.Cmd
 	// statusID is the status that said what was checked; the answer
 	// clears it if nothing replaced it since.
 	statusID int
@@ -34,32 +52,58 @@ type networkCheckedMsg struct {
 
 // whenReachable runs then once the Network alias needs has answered, with
 // the probe's error, or nil. With no Network to check (Options.Network is
-// nil or reports none) then runs at once, so opening a Connection that
-// needs no Network stays immediate. Otherwise the probe runs off the Bubble
-// Tea loop, and the status line says what it checks meanwhile.
-func (m *Model) whenReachable(alias string, then func(m *Model, err error) tea.Cmd) tea.Cmd {
+// nil or reports none, or the Connection is Orphaned, which then reports
+// itself) then runs at once, so opening a Connection that needs no Network
+// stays immediate. Otherwise the probe runs off the Bubble Tea loop and the
+// status line says what it checks meanwhile. While a probe for key is in
+// flight, another is not started: the key press is ignored, so pressing
+// Enter twice opens one tab.
+func (m *Model) whenReachable(key checkKey, alias string, then func(m *Model, err error) tea.Cmd) tea.Cmd {
 	if m.opts.Network == nil {
+		return then(m, nil)
+	}
+	if c := m.st.Get(alias); c != nil && c.Orphaned {
 		return then(m, nil)
 	}
 	check, ok := m.opts.Network(alias)
 	if !ok {
 		return then(m, nil)
 	}
+	if _, busy := m.checks[key]; busy {
+		return m.setStatus(fmt.Sprintf("%s: still checking network %s…", alias, check.Name), false)
+	}
+	m.checkSeq++
+	id := m.checkSeq
+	m.checks[key] = id
 	// The answer replaces the status; it needs no timeout of its own.
 	m.setStatus(fmt.Sprintf("%s: checking network %s…", alias, check.Name), false)
-	id := m.statusID
+	statusID := m.statusID
 	return func() tea.Msg {
-		return networkCheckedMsg{alias: alias, err: check.Probe(), then: then, statusID: id}
+		return networkCheckedMsg{key: key, id: id, err: check.Probe(), then: then, statusID: statusID}
 	}
 }
 
 // networkChecked clears the status that said what was checked, and carries
-// on with what waited for the answer.
+// on with what waited for the answer, unless the probe was cancelled.
 func (m *Model) networkChecked(msg networkCheckedMsg) tea.Cmd {
+	if m.checks[msg.key] != msg.id {
+		return nil
+	}
+	delete(m.checks, msg.key)
 	if m.statusID == msg.statusID {
 		m.status = ""
 	}
 	return msg.then(m, msg.err)
+}
+
+// cancelCheck drops the probe in flight for key, if there is one, so its
+// answer does nothing, and reports whether there was one.
+func (m *Model) cancelCheck(key checkKey) bool {
+	if _, ok := m.checks[key]; !ok {
+		return false
+	}
+	delete(m.checks, key)
+	return true
 }
 
 // orRefuse returns then, run only when the probe answered: a probe's error
@@ -92,7 +136,11 @@ func networkKey(m *Model, _ tea.KeyPressMsg) tea.Cmd {
 // Snapshot had, and opens it, or says how to add a Network when there is
 // none.
 func (m *Model) openNetworkInput(in *networkInput) tea.Cmd {
-	if len(m.networks) == 0 {
+	own := m.st.OwnNetwork(in.space, in.group)
+	if in.group == "" && own == network.None {
+		own = ""
+	}
+	if len(m.networks) == 0 && (own == "" || own == network.None) {
 		msg := "no networks; add one with: sshctl network add <name> " + network.ProbeSyntax
 		if in.back != nil {
 			in.back.say(msg, true)
@@ -108,9 +156,11 @@ func (m *Model) openNetworkInput(in *networkInput) tea.Cmd {
 	for _, n := range m.networks {
 		in.choices = append(in.choices, n.Name)
 	}
-	own := m.st.OwnNetwork(in.space, in.group)
-	if in.group == "" && own == network.None {
-		own = ""
+	// A name with no record, as from a hand edit, is offered as it is, so
+	// the prompt starts on it and Enter keeps it.
+	if !slices.Contains(in.choices, own) {
+		in.missing = own
+		in.choices = append(in.choices, own)
 	}
 	in.cursor = max(0, slices.Index(in.choices, own))
 	m.openModal(in)
@@ -130,6 +180,9 @@ type networkInput struct {
 	// choices are what can be chosen, as the catalog stores them: "" is
 	// inherit for a Group and none for a Space.
 	choices []string
+	// missing is the Network the Group or Space names that has no record,
+	// or "": it is among choices, shown as missing.
+	missing string
 	cursor  int
 	back    *spacePicker
 }
@@ -177,6 +230,8 @@ func (in *networkInput) label(choice string) string {
 		return network.Inherit
 	case choice == "":
 		return network.None
+	case choice == in.missing:
+		return choice + " (missing)"
 	}
 	return choice
 }
@@ -203,6 +258,15 @@ func (in *networkInput) status() (string, bool) {
 // or returns to the picker it was asked from.
 func (m *Model) saveNetwork(in *networkInput) tea.Cmd {
 	choice := in.choices[in.cursor]
+	if choice != "" && choice == in.missing {
+		// Keeping a missing Network changes nothing; the catalog would
+		// refuse to save it.
+		m.showModal(nil)
+		if in.back != nil {
+			m.showModal(in.back)
+		}
+		return nil
+	}
 	var err error
 	what := "group " + in.group
 	if in.group == "" {

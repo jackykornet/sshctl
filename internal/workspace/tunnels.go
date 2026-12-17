@@ -250,10 +250,14 @@ func (b *tailBuffer) String() string {
 	return string(b.buf)
 }
 
-// toggleTunnel stops alias's tunnel while it runs, and otherwise starts it,
+// toggleTunnel cancels a start of alias's tunnel that waits for its
+// Network, stops the tunnel while it runs, and otherwise starts it,
 // restarting a failed one. A Connection with no Tunnels opens its edit form
 // on the Tunnels field instead.
 func (m *Model) toggleTunnel(alias string) tea.Cmd {
+	if m.cancelCheck(checkKey{checkTunnel, alias}) {
+		return m.setStatus(alias+": tunnel start cancelled", false)
+	}
 	if m.tunnels.running(alias) {
 		return m.stopTunnel(alias)
 	}
@@ -277,7 +281,7 @@ func (m *Model) startTunnel(alias string) tea.Cmd {
 	if len(c.Tunnels) == 0 {
 		return m.setStatus(alias+" has no Tunnels; x stops its tunnel", true)
 	}
-	return m.whenReachable(alias, func(m *Model, err error) tea.Cmd {
+	return m.whenReachable(checkKey{checkTunnel, alias}, alias, func(m *Model, err error) tea.Cmd {
 		// The list may have been reloaded while the probe ran.
 		c := m.st.Get(alias)
 		switch {
@@ -305,6 +309,7 @@ func (m *Model) runTunnel(c *Connection) tea.Cmd {
 
 // stopTunnel stops alias's tunnel.
 func (m *Model) stopTunnel(alias string) tea.Cmd {
+	m.cancelCheck(checkKey{checkTunnel, alias}) // a restart waiting for its Network
 	m.dropTunnel(alias)
 	return m.setStatus(alias+": tunnel stopped", false)
 }

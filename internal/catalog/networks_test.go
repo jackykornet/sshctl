@@ -62,9 +62,15 @@ func TestNetworkForNeedsTheFeature(t *testing.T) {
 	if err := tr.cat.SetFeature(FeatureNetwork, true); err != nil {
 		t.Fatal(err)
 	}
+	// web is in ssh_config with no sshctl metadata: the default Space's.
 	n, ok, err := tr.cat.NetworkFor("web")
 	if err != nil || !ok || n.Name != "acme" {
 		t.Fatalf("NetworkFor(feature on) = %v, %v, %v, want acme", n, ok, err)
+	}
+	// github.com is no Connection, as sshctl -c reaches: no Space, no
+	// Network.
+	if n, ok, err := tr.cat.NetworkFor("github.com"); err != nil || ok {
+		t.Errorf("NetworkFor(no Connection) = %v, %v, %v, want none", n, ok, err)
 	}
 }
 

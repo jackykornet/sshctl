@@ -3,6 +3,7 @@ package catalog
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/sshctl/sshctl/internal/config"
@@ -46,14 +47,22 @@ func (c *Catalog) Networks() ([]Network, error) {
 }
 
 // NetworkFor returns the Network ssh to alias needs: its Group's, else its
-// Space's (see Snapshot.Network). It reports false when none applies, and
-// whenever the Experimental feature network is off, so nothing is checked.
+// Space's (see Snapshot.Network). It reports false when none applies,
+// whenever the Experimental feature network is off, so nothing is checked,
+// and for a name that is no Connection (neither in ssh_config nor in
+// sshctl's metadata), as sshctl -c reaches: it belongs to no Space.
 func (c *Catalog) NetworkFor(alias string) (Network, bool, error) {
 	cfg, err := config.Load(c.configPath, c.legacy)
 	if err != nil || !cfg.Experimental.On(config.FeatureNetwork) {
 		return Network{}, false, err
 	}
-	m := cfg.Connections[alias]
+	m, known := cfg.Connections[alias]
+	if !known {
+		aliases, err := c.ssh.Aliases()
+		if err != nil || !slices.Contains(aliases, alias) {
+			return Network{}, false, err
+		}
+	}
 	n, ok := config.NetworkFor(cfg.Spaces, cfg.Groups, cfg.Networks, m.Space, m.Group)
 	return n, ok, nil
 }
