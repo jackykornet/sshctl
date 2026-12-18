@@ -13,7 +13,6 @@ import (
 	"net"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 	"unicode"
 )
@@ -133,7 +132,7 @@ func Reason(err error) string {
 			return "no such host"
 		}
 		return dns.Err
-	case errors.Is(err, syscall.ECONNREFUSED):
+	case refused(err):
 		return "connection refused"
 	case errors.Is(err, context.DeadlineExceeded) || isTimeout(err):
 		return "timed out"
