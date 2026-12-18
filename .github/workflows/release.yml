@@ -77,6 +77,11 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      # For the build provenance attestations.
+      id-token: write
+      attestations: write
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -87,17 +92,37 @@ jobs:
           path: dist
           merge-multiple: true
 
+      # SHA256SUMS lists every download, in the format sha256sum -c reads.
+      # install.sh refuses a download that does not match it.
+      - name: Write checksums
+        run: |
+          set -eu
+          cd dist
+          sha256sum sshctl_* > SHA256SUMS
+          cat SHA256SUMS
+
+      # One provenance attestation per download, so anyone can check that a
+      # file was built here: gh attestation verify <file> --repo <owner/repo>.
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-checksums: dist/SHA256SUMS
+
       - name: Create release and attach downloads
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ inputs.tag || github.ref_name }}
         run: |
+          # A tag with a suffix (v0.11.0-rc.1) is a pre-release, which
+          # /releases/latest, and so install.sh, skips.
+          prerelease=
+          case "$VERSION" in *-*) prerelease=--prerelease ;; esac
           if gh release view "$VERSION" >/dev/null 2>&1; then
             gh release upload "$VERSION" dist/* --clobber
           else
             # gh puts --notes above the generated notes.
-            gh release create "$VERSION" dist/* --title "$VERSION" --generate-notes \
+            gh release create "$VERSION" dist/* --title "$VERSION" --generate-notes $prerelease \
               --notes '> [!WARNING]
           > sshctl is in early development (0.x). Some features are new and not fully tested, so expect bugs and breaking changes between releases, and do not rely on it in production. Back up `~/.ssh/config` and `~/.config/sshctl/` before you start.'
           fi
