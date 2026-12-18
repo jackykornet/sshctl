@@ -117,6 +117,19 @@ func (t *tunnels) start(c *Connection) error {
 	return nil
 }
 
+// fail lists c's tunnel as failed with err, without a process, ending any
+// it had: its Network did not answer, so ssh never started.
+func (t *tunnels) fail(c *Connection, err string) {
+	r := t.get(c.Alias)
+	if r == nil {
+		r = &tunnelRun{alias: c.Alias}
+		t.runs = append(t.runs, r)
+	} else {
+		r.proc.kill()
+	}
+	r.space, r.tunnels, r.err, r.proc = c.Space, slices.Clone(c.Tunnels), err, nil
+}
+
 // stop ends alias's tunnel and drops it from the list.
 func (t *tunnels) stop(alias string) {
 	t.runs = slices.DeleteFunc(t.runs, func(r *tunnelRun) bool {
@@ -237,10 +250,14 @@ func (b *tailBuffer) String() string {
 	return string(b.buf)
 }
 
-// toggleTunnel stops alias's tunnel while it runs, and otherwise starts it,
+// toggleTunnel cancels a start of alias's tunnel that waits for its
+// Network, stops the tunnel while it runs, and otherwise starts it,
 // restarting a failed one. A Connection with no Tunnels opens its edit form
 // on the Tunnels field instead.
 func (m *Model) toggleTunnel(alias string) tea.Cmd {
+	if m.cancelCheck(checkKey{kind: checkTunnel, alias: alias}) {
+		return m.setStatus(alias+": tunnel start cancelled", false)
+	}
 	if m.tunnels.running(alias) {
 		return m.stopTunnel(alias)
 	}
@@ -251,9 +268,11 @@ func (m *Model) toggleTunnel(alias string) tea.Cmd {
 	return m.startTunnel(alias)
 }
 
-// startTunnel starts, or restarts, alias's Tunnels as they are saved now. It
-// refuses a Connection that was renamed or deleted, or has no Tunnels left,
-// and leaves its tunnel as it is, for x to stop.
+// startTunnel starts, or restarts, alias's Tunnels as they are saved now,
+// once its Network answers (whenReachable); when it does not, the tunnel is
+// listed as failed with the probe's error. It refuses a Connection that was
+// renamed or deleted, or has no Tunnels left, and leaves its tunnel as it
+// is, for x to stop.
 func (m *Model) startTunnel(alias string) tea.Cmd {
 	c := m.st.Get(alias)
 	if c == nil {
@@ -262,6 +281,23 @@ func (m *Model) startTunnel(alias string) tea.Cmd {
 	if len(c.Tunnels) == 0 {
 		return m.setStatus(alias+" has no Tunnels; x stops its tunnel", true)
 	}
+	return m.whenReachable(checkKey{kind: checkTunnel, alias: alias}, alias, func(m *Model, err error) tea.Cmd {
+		// The list may have been reloaded while the probe ran.
+		c := m.st.Get(alias)
+		switch {
+		case c == nil || len(c.Tunnels) == 0:
+			return m.setStatus(alias+" changed while its network was checked; t starts its tunnel", true)
+		case err != nil:
+			m.tunnels.fail(c, err.Error())
+			return m.setStatus(err.Error(), true)
+		}
+		return m.runTunnel(c)
+	})
+}
+
+// runTunnel starts c's Tunnels, once its Network answered.
+func (m *Model) runTunnel(c *Connection) tea.Cmd {
+	alias := c.Alias
 	if err := m.tunnels.start(c); err != nil {
 		if errors.Is(err, ErrOrphaned) {
 			return m.setStatus(alias+" is missing from ssh_config", true)
@@ -273,6 +309,7 @@ func (m *Model) startTunnel(alias string) tea.Cmd {
 
 // stopTunnel stops alias's tunnel.
 func (m *Model) stopTunnel(alias string) tea.Cmd {
+	m.cancelCheck(checkKey{kind: checkTunnel, alias: alias}) // a restart waiting for its Network
 	m.dropTunnel(alias)
 	return m.setStatus(alias+": tunnel stopped", false)
 }

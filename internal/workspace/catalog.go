@@ -65,6 +65,12 @@ type Catalog interface {
 	// SetSpaceColor saves the Indicator color of the Space space, one of
 	// config.Colors or "" for none.
 	SetSpaceColor(space, color string) error
+	// SetGroupNetwork saves the Network (ADR-0014) space's Group group
+	// needs: a Network's name, network.None, or "" to inherit its Space's.
+	SetGroupNetwork(space, group, choice string) error
+	// SetSpaceNetwork saves the Network the Space space needs: a Network's
+	// name, or "" for none.
+	SetSpaceNetwork(space, choice string) error
 	// Keys lists the key files a Selected identity is chosen from, as
 	// "sshctl key list" shows them.
 	Keys() ([]string, error)

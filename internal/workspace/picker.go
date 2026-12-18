@@ -94,6 +94,16 @@ func (p *spacePicker) keys() []boundKey {
 		}
 		return nil
 	}
+	setNetwork := func(m *Model, _ tea.KeyPressMsg) tea.Cmd {
+		if err := m.features.Check(catalog.FeatureNetwork); err != nil {
+			p.say(err.Error(), true)
+			return nil
+		}
+		if t, ok := p.target(m); ok && !t.Free() {
+			return m.openNetworkInput(&networkInput{space: t.Ref, name: t.Name, back: p})
+		}
+		return nil
+	}
 	rename := func(m *Model, _ tea.KeyPressMsg) tea.Cmd {
 		if t, ok := p.target(m); ok && !t.Free() {
 			m.openModal(&spaceInput{back: p, old: t.Name, name: newLine(t.Name)})
@@ -106,6 +116,7 @@ func (p *spacePicker) keys() []boundKey {
 		on("e", rename).as("rename"),
 		on("d", func(m *Model, _ tea.KeyPressMsg) tea.Cmd { return m.deleteSpace(p) }).as("delete"),
 		on("C", color).as("color"),
+		on("N", setNetwork).as("network"),
 		on("shift+up", shift(-1)).as("move"), on("K", shift(-1)).as("move"),
 		on("shift+down", shift(1)).as("move"), on("J", shift(1)).as("move"),
 		on("up", move(-1)), on("k", move(-1)),

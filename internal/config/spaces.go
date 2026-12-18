@@ -27,6 +27,9 @@ type Space struct {
 	// Color is the Space's Indicator color (ADR-0009), one of Colors, or ""
 	// for none. A Group's own color wins over it.
 	Color string `json:"color,omitempty"`
+	// Network is the Network (ADR-0014) the Space's Connections need unless
+	// their Group chooses: a Network's name, or "" for none.
+	Network string `json:"network,omitempty"`
 }
 
 // MaxSpaces is how many Space numbers there are, and so how many Spaces.

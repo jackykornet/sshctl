@@ -51,8 +51,8 @@ type fakeCatalog struct {
 	provision      map[string]error // ProvisionRepo's error per alias
 	history        []string         // History, most recent first
 	// off lists the Experimental features Snapshot reports off; every
-	// other one is on, so tests of Bootstrap and Provision need not turn
-	// them on.
+	// other one is on, so tests of Bootstrap, Provision and Network need
+	// not turn them on.
 	off []string
 
 	loads     int
@@ -86,6 +86,38 @@ type fakeCatalog struct {
 	// RecordUpdateCheck replaces it and records it in updateChecks.
 	updateCheck  *config.UpdateCheck
 	updateChecks []config.UpdateCheck
+
+	// networks are the Networks Snapshot lists; groupNetworks and
+	// spaceNetworks what Groups (by catalog.CollapsedKey) and Spaces (by
+	// how Connections refer to them) choose. SetGroupNetwork and
+	// SetSpaceNetwork change them and record "group x acme" or "space x
+	// none" in networkOps.
+	networks      []catalog.Network
+	groupNetworks map[string]string
+	spaceNetworks map[string]string
+	networkOps    []string
+}
+
+func (f *fakeCatalog) SetGroupNetwork(space, group, choice string) error {
+	f.networkOps = append(f.networkOps, "group "+catalog.CollapsedKey(space, group)+" "+cmp.Or(choice, "inherit"))
+	if f.groupNetworks == nil {
+		f.groupNetworks = map[string]string{}
+	}
+	f.groupNetworks[catalog.CollapsedKey(space, group)] = choice
+	return nil
+}
+
+func (f *fakeCatalog) SetSpaceNetwork(space, choice string) error {
+	f.networkOps = append(f.networkOps, "space "+space+" "+cmp.Or(choice, "none"))
+	ref, ok := catalog.Snapshot{Spaces: f.allSpaces()}.SpaceRef(space)
+	if !ok {
+		return catalog.ErrUnknownSpace
+	}
+	if f.spaceNetworks == nil {
+		f.spaceNetworks = map[string]string{}
+	}
+	f.spaceNetworks[ref] = choice
+	return nil
 }
 
 func (f *fakeCatalog) SetGroupColor(space, group, color string) error {
@@ -280,7 +312,7 @@ func (f *fakeCatalog) Snapshot() (Snapshot, error) {
 	f.loads++
 	snap := Snapshot{Entries: append([]Entry(nil), f.entries...), Identity: f.identity, SpaceIdentities: f.spaceKeys, Collapsed: f.startCollapsed, ActiveSpace: f.activeSpace}
 	snap.Spaces = f.allSpaces()
-	for _, feature := range []string{catalog.FeatureBootstrap, catalog.FeatureProvision} {
+	for _, feature := range []string{catalog.FeatureBootstrap, catalog.FeatureProvision, catalog.FeatureNetwork} {
 		if err := snap.Experimental.Set(feature, !slices.Contains(f.off, feature)); err != nil {
 			panic(err)
 		}
@@ -291,11 +323,14 @@ func (f *fakeCatalog) Snapshot() (Snapshot, error) {
 	snap.Groups = append(snap.Groups, f.spaceGroups...)
 	for i, g := range snap.Groups {
 		snap.Groups[i].Color = f.groupColors[catalog.CollapsedKey(g.Space, g.Name)]
+		snap.Groups[i].Network = f.groupNetworks[catalog.CollapsedKey(g.Space, g.Name)]
 	}
 	for i, s := range snap.Spaces {
 		ref, _ := snap.SpaceRef(s.Name)
 		snap.Spaces[i].Color = f.spaceColors[ref]
+		snap.Spaces[i].Network = f.spaceNetworks[ref]
 	}
+	snap.Networks = slices.Clone(f.networks)
 	if f.includes == 0 {
 		snap.Include = f.include
 	}

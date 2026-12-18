@@ -503,6 +503,26 @@ func (s *State) OwnColor(ref, group string) string {
 	return ""
 }
 
+// OwnNetwork returns the Network the Space ref, or with group its Group,
+// chooses itself, as the catalog stores it, not resolved: for a Group ""
+// inherits.
+func (s *State) OwnNetwork(ref, group string) string {
+	if group == "" {
+		for _, sp := range s.spaces {
+			if spaceRef(sp) == ref {
+				return sp.Network
+			}
+		}
+		return ""
+	}
+	for _, g := range s.allGroups {
+		if g.Space == ref && g.Name == group {
+			return g.Network
+		}
+	}
+	return ""
+}
+
 // ActiveColor returns the Indicator color the pane is framed in: the Active
 // connection's, or with none active, the active Space's.
 func (s *State) ActiveColor() string {
@@ -901,8 +921,12 @@ func (s *State) addSession(alias string, sess *Session) {
 	sess.N = c.nextN
 	c.Sessions = append(c.Sessions, sess)
 	c.Current = len(c.Sessions) - 1
-	s.active[s.space] = alias
-	s.SetCursor(alias)
+	// Its own Space: a tab whose Network answered after the user switched
+	// Space must not become another Space's Active connection.
+	s.active[c.Space] = alias
+	if c.Space == s.space {
+		s.SetCursor(alias)
+	}
 }
 
 // SelectTab moves the Active connection's current tab by delta, stopping at either end.

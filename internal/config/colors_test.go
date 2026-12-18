@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestLoadVersion6HasNoColorsAndSavesVersion7(t *testing.T) {
+func TestLoadVersion6HasNoColorsAndSavesTheCurrentVersion(t *testing.T) {
 	path := writeConfig(t, `{"version":6,"spaces":[{"name":"home","default":true,"number":1}],
 		"groups":[{"name":"prod"}],"connections":{"web":{"alias":"web","group":"prod"}}}`)
 	c, err := Load(path, nil)
@@ -17,8 +17,8 @@ func TestLoadVersion6HasNoColorsAndSavesVersion7(t *testing.T) {
 	if c.Groups[0].Color != "" || c.Spaces[0].Color != "" {
 		t.Errorf("colors = %q, %q, want none", c.Groups[0].Color, c.Spaces[0].Color)
 	}
-	if again, err := Load(path, nil); err != nil || again.Version != 7 {
-		t.Errorf("saved version %v (%v), want 7", again.Version, err)
+	if again, err := Load(path, nil); err != nil || again.Version != Version {
+		t.Errorf("saved version %v (%v), want %d", again.Version, err, Version)
 	}
 }
 

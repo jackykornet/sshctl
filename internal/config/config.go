@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sshctl/sshctl/internal/atomicfile"
+	"github.com/sshctl/sshctl/internal/network"
 	"github.com/sshctl/sshctl/internal/tunnel"
 )
 
@@ -21,9 +22,10 @@ import (
 // state.json (ADR-0004); version 4 adds Spaces (ADR-0005); version 5
 // gives each Space a fixed number (ADR-0010), so an older sshctl refuses
 // the file rather than save it without them; version 6 adds Tunnels
-// (ADR-0012), and version 7 Indicator colors on Groups and Spaces
-// (ADR-0009), for the same reason. Older configs are migrated by Load.
-const Version = 7
+// (ADR-0012), version 7 Indicator colors on Groups and Spaces
+// (ADR-0009), and version 8 Networks (ADR-0014), for the same reason. Older
+// configs are migrated by Load.
+const Version = 8
 
 // StateVersion is the state.json format written by Save.
 const StateVersion = 1
@@ -60,6 +62,9 @@ type Group struct {
 	// Color is the Group's Indicator color (ADR-0009), one of Colors, or ""
 	// for none, so its Space's applies.
 	Color string `json:"color,omitempty"`
+	// Network is the Network (ADR-0014) the Group's Connections need: a
+	// Network's name, network.None for none, or "" to inherit its Space's.
+	Network string `json:"network,omitempty"`
 }
 
 type Config struct {
@@ -74,6 +79,8 @@ type Config struct {
 	Connections map[string]Connection `json:"connections"`
 	Workspace   Workspace             `json:"workspace,omitzero"`
 	Provision   Provision             `json:"provision,omitzero"`
+	// Networks lists every Network (ADR-0014) in the order they were added.
+	Networks []network.Network `json:"networks,omitempty"`
 	// Experimental says which Experimental features are on. It is synced
 	// with the rest of config.json, so turning one on holds on every
 	// machine.
@@ -103,11 +110,12 @@ type Provision struct {
 const (
 	FeatureBootstrap = "bootstrap"
 	FeatureProvision = "provision"
+	FeatureNetwork   = "network"
 )
 
 // Features lists every Experimental feature's name, in the order
 // "sshctl experimental list" shows them.
-var Features = []string{FeatureBootstrap, FeatureProvision}
+var Features = []string{FeatureBootstrap, FeatureProvision, FeatureNetwork}
 
 // ErrUnknownFeature is returned for a name Features does not list.
 var ErrUnknownFeature = errors.New("unknown experimental feature")
@@ -121,6 +129,7 @@ var ErrFeatureOff = errors.New("experimental feature is off")
 type Experimental struct {
 	Bootstrap bool `json:"bootstrap,omitempty"`
 	Provision bool `json:"provision,omitempty"`
+	Network   bool `json:"network,omitempty"`
 }
 
 // On reports whether feature is on; an unknown feature is off.
@@ -130,6 +139,8 @@ func (e Experimental) On(feature string) bool {
 		return e.Bootstrap
 	case FeatureProvision:
 		return e.Provision
+	case FeatureNetwork:
+		return e.Network
 	}
 	return false
 }
@@ -141,6 +152,8 @@ func (e *Experimental) Set(feature string, on bool) error {
 		e.Bootstrap = on
 	case FeatureProvision:
 		e.Provision = on
+	case FeatureNetwork:
+		e.Network = on
 	default:
 		return fmt.Errorf("%w %q; the experimental features are %s", ErrUnknownFeature, feature, strings.Join(Features, ", "))
 	}
@@ -164,7 +177,8 @@ func (e *featureOffError) Error() string {
 
 func (e *featureOffError) Unwrap() error { return ErrFeatureOff }
 
-// FeatureTitle is how messages name feature: "Bootstrap", "Provision".
+// FeatureTitle is how messages name feature: "Bootstrap", "Provision",
+// "Network".
 func FeatureTitle(feature string) string {
 	if feature == "" {
 		return ""
@@ -627,6 +641,7 @@ func loadConfig(path string, legacy []string, state State, haveState bool) (*Con
 			}
 		}
 		c.noteUnknownColors()
+		c.noteUnknownNetworks()
 		return &c, nil
 	}
 	if !errors.Is(err, os.ErrNotExist) {

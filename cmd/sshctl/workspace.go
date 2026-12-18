@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/term"
 	"github.com/sshctl/sshctl/internal/catalog"
 	"github.com/sshctl/sshctl/internal/config"
+	"github.com/sshctl/sshctl/internal/network"
 	"github.com/sshctl/sshctl/internal/openssh"
 	"github.com/sshctl/sshctl/internal/platform"
 	"github.com/sshctl/sshctl/internal/workspace"
@@ -45,6 +46,7 @@ func (a *app) workspaceOptions() workspace.Options {
 		Resolve:         resolveEndpoint,
 		CommandNames:    commandNames,
 		Version:         buildVersion(),
+		Network:         a.workspaceNetwork,
 	}
 	if a.cfg.Workspace.ChecksForUpdates() {
 		opts.Latest = func() (string, error) {
@@ -53,6 +55,21 @@ func (a *app) workspaceOptions() workspace.Options {
 		}
 	}
 	return opts
+}
+
+// workspaceNetwork is the check of the Network alias needs as the config
+// holds it now (none while the Experimental feature is off), for a tab or
+// tunnel the Workspace is about to start. A config that cannot be read
+// checks nothing: starting the tab reads it again and reports the error.
+func (a *app) workspaceNetwork(alias string) (workspace.NetworkCheck, bool) {
+	n, ok, err := a.catalog().NetworkFor(alias)
+	if err != nil || !ok {
+		return workspace.NetworkCheck{}, false
+	}
+	probe := a.prober()
+	return workspace.NetworkCheck{Name: n.Name, Probe: func() error {
+		return network.Check(context.Background(), probe, alias, n)
+	}}, true
 }
 
 // resolveTimeout bounds the "ssh -G" behind the Workspace pane's header.

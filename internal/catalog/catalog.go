@@ -87,6 +87,7 @@ type Experimental = config.Experimental
 const (
 	FeatureBootstrap = config.FeatureBootstrap
 	FeatureProvision = config.FeatureProvision
+	FeatureNetwork   = config.FeatureNetwork
 )
 
 // CollapsedKey is how Snapshot.Collapsed and SetCollapsed name space's
@@ -116,6 +117,9 @@ type Snapshot struct {
 	// Collapsed lists the groups the Workspace shows collapsed on this
 	// machine, by CollapsedKey (ADR-0004).
 	Collapsed []string
+	// Networks lists every Network (ADR-0014) in the order they were
+	// added.
+	Networks []Network
 	// Experimental says which Experimental features are on.
 	Experimental Experimental
 	// Include is set when sshctl's hosts file exists but the user's
@@ -249,7 +253,7 @@ func (c *Catalog) Snapshot() (Snapshot, error) {
 	for _, h := range hosts {
 		managed[h.Alias] = h
 	}
-	snap := Snapshot{Spaces: cfg.Spaces, ActiveSpace: cfg.ActiveSpace, Groups: cfg.Groups, Identity: cfg.SelectedIdentity, SpaceIdentities: cfg.SpaceIdentities, Collapsed: cfg.CollapsedGroups, Experimental: cfg.Experimental}
+	snap := Snapshot{Spaces: cfg.Spaces, ActiveSpace: cfg.ActiveSpace, Groups: cfg.Groups, Identity: cfg.SelectedIdentity, SpaceIdentities: cfg.SpaceIdentities, Collapsed: cfg.CollapsedGroups, Networks: cfg.Networks, Experimental: cfg.Experimental}
 	if snap.Include, err = c.missingInclude(); err != nil {
 		return Snapshot{}, err
 	}

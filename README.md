@@ -21,6 +21,7 @@ An SSH workspace: keep sessions open in tabs and each customer's hosts in their 
 | Connections, Spaces, Groups, keys, known hosts, config, the Workspace | Stable |
 | [Bootstrap](docs/guide.md#bootstrap) | Experimental, off until turned on ([Experimental features](docs/guide.md#experimental-features)) |
 | [Provision](docs/guide.md#provision) | Experimental, off until turned on ([Experimental features](docs/guide.md#experimental-features)) |
+| [Networks](docs/guide.md#networks) (check a customer's network before connecting) | Experimental, off until turned on ([Experimental features](docs/guide.md#experimental-features)) |
 | [Syncing with chezmoi](docs/guide.md#syncing-with-chezmoi) | Not fully tested: sshctl has no sync command, so there is nothing to turn on, but the documented setups are new |
 
 ## Quick start

@@ -11,10 +11,10 @@
   H/I  ^B H/I          History picker / key picker (Selected identity)          
   ^B n/,               new tab for the active connection / rename tab           
   ^B i/p               bootstrap / provision in its own tab                     
-  ^B g                 open the connection's group as tabs                      
-  ^B m                 move a connection to a group (or drag it)                
+  ^B g/m               open the group as tabs / move to a group (or drag)       
   t  ^B t              start / stop the connection's tunnels                    
   a/e/d/C  ^B a/e/d/C  add / edit / delete connection or group / group color    
+  N  ^B N              set the group's or Space's network                       
   ^B w  r/x            close tab (ended tab, tunnel row: r reconnect, x close)  
   ^B Tab               move focus between list and terminal                     
   ^B s                 scroll back (also the mouse wheel); typing returns       

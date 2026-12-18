@@ -25,6 +25,9 @@ func (a *app) provisionCommand(in input) error {
 // before changing anything when no repo applies or the host has no POSIX sh;
 // after that, a failure is the script's, with its exit code.
 func (a *app) provision(alias string) error {
+	if err := a.checkNetwork(alias); err != nil {
+		return err
+	}
 	repo, err := a.catalog().ProvisionRepo(alias)
 	if errors.Is(err, catalog.ErrNoDotfiles) {
 		repo, err = a.askDotfiles(alias, err)

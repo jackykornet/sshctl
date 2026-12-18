@@ -54,6 +54,10 @@ _Avoid_: Space ID, index
 A color a Group or Space can carry to warn the user, such as red for production, drawn around the Active connection's pane. A Group's own color wins over its Space's.
 _Avoid_: Tag, label, theme
 
+**Network**:
+A named network that some Connections can only be reached on, such as a customer's office or VPN, with a **probe**: a `host:port` that answers only on that network. A Space or a Group chooses the Network its Connections need (a Group's choice wins, and a Group can say none or inherit its Space's); a Connection has none of its own. Before sshctl starts ssh to a Connection that needs one, it probes the Network and refuses at once when the probe does not answer (ADR-0014). sshctl only checks; it never starts or stops a VPN.
+_Avoid_: VPN (a Network may be an office too), check host, profile
+
 **History**:
 The 20 most recently opened Connections across all Spaces, most recent first. A Connection is opened when a Workspace Session for it starts or when sshctl connects to it from the command line.
 _Avoid_: Recents, log
@@ -73,7 +77,7 @@ Changing a host's SSH server settings, such as turning off password login, so th
 _Avoid_: Lock down, secure
 
 **Experimental feature**:
-A feature that is not fully tested yet, and that the user must turn on (`sshctl experimental enable`) before using it; until then, sshctl refuses it and says how to turn it on. Bootstrap and Provision are Experimental features. Whether each is on is a synced setting, so it holds on every machine.
+A feature that is not fully tested yet, and that the user must turn on (`sshctl experimental enable`) before using it; until then, sshctl refuses it and says how to turn it on. Bootstrap, Provision and Networks are Experimental features. Whether each is on is a synced setting, so it holds on every machine.
 _Avoid_: Beta, feature flag, preview
 
 ## Workspace

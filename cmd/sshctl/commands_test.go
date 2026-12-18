@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"os"
 	"path/filepath"
@@ -235,12 +236,18 @@ func cliTree(t *testing.T, sshConfig string, cfg *config.Config, in string) (*ap
 	path := filepath.Join(dir, "sshctl.json")
 	// The commands' own tests run with every Experimental feature on;
 	// experimental_test.go turns them off.
-	cfg.Experimental = config.Experimental{Bootstrap: true, Provision: true}
+	cfg.Experimental = config.Experimental{Bootstrap: true, Provision: true, Network: true}
 	if err := config.Save(path, cfg); err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	return &app{in: strings.NewReader(in), out: &out, err: &out, cfgPath: path, cfg: cfg, ssh: ssh}, &out
+	// A test that saves a Network sets its own probe; no test reaches the
+	// network.
+	probe := func(_ context.Context, addr string) error {
+		t.Errorf("probed %s", addr)
+		return nil
+	}
+	return &app{in: strings.NewReader(in), out: &out, err: &out, cfgPath: path, cfg: cfg, ssh: ssh, probe: probe}, &out
 }
 
 func TestListShowsAliasesThenSortedOrphanedConnections(t *testing.T) {
