@@ -333,7 +333,7 @@ The checksum shows the file is the one the release lists. The attestation also s
 gh attestation verify sshctl_v0.11.0_linux_amd64.tar.gz --repo jackykornet/sshctl
 ```
 
-It ends with `Verification succeeded!` for a file built by this repository's release workflow, and fails for any other file.
+It succeeds for a file built by this repository's release workflow, and fails with an error for any other file.
 
 ## Removing sshctl's files
 
