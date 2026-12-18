@@ -10,6 +10,7 @@ sshctl is one executable. It runs your installed OpenSSH client, so every system
 - [Alpine Linux (apk)](#alpine-linux-apk)
 - [macOS](#macos)
 - [Windows](#windows)
+  - [When antivirus or EDR flags sshctl](#when-antivirus-or-edr-flags-sshctl)
 - [Building from source](#building-from-source)
 - [Manual download on Linux](#manual-download-on-linux)
 - [Verifying a download](#verifying-a-download)
@@ -272,6 +273,31 @@ Remove-Item "$env:LOCALAPPDATA\Programs\sshctl" -Recurse
 ```
 
 This leaves your config; see [Removing sshctl's files](#removing-sshctls-files).
+
+### When antivirus or EDR flags sshctl
+
+Some antivirus and EDR products block or quarantine sshctl on Windows when the Workspace opens a tab. SentinelOne, for example, reports "Behavioral AI: pseudo console creation by unsigned process"; other products may flag the same behavior under another name.
+
+Why it happens: the Workspace runs each tab (a Session, or an action such as Provision) in a Windows pseudo console (ConPTY), the same mechanism Windows Terminal uses. It needs one to show the remote terminal inside its pane. EDRs watch for pseudo consoles created by unsigned programs, and sshctl releases are not code-signed yet. `sshctl <alias>` on the command line, the other commands, and Tunnels do not create a pseudo console: they start `ssh` directly. So they keep working while the Workspace is blocked.
+
+Before you ask for an exception, check that your copy is the one this repository's release built (see [Verifying a download](#verifying-a-download)):
+
+```powershell
+gh attestation verify sshctl_v0.10.1_windows_amd64.exe --repo jackykornet/sshctl
+```
+
+Then give whoever manages your EDR:
+
+- the release page, such as `https://github.com/jackykornet/sshctl/releases/tag/v0.10.1`, and the file name;
+- the file's hash, for a hash exclusion or for marking the detection as a false positive. Print it in PowerShell; it matches the file's line in the release's `SHA256SUMS`:
+
+  ```powershell
+  (Get-FileHash "$env:LOCALAPPDATA\Programs\sshctl\sshctl.exe" -Algorithm SHA256).Hash
+  ```
+
+  Use `-Algorithm SHA1` if the product asks for a SHA-1 hash instead.
+
+A hash exclusion covers one version, so each upgrade needs a new one. Once releases are code-signed, an exclusion by signer will cover every version, and this section will name the signer.
 
 ## Building from source
 

@@ -48,7 +48,7 @@ sshctl
 
 or connect to one of them straight away with `sshctl <alias>`.
 
-On macOS, Windows, Alpine, or to build from source, follow [Install](docs/install.md).
+On macOS, Windows, Alpine, or to build from source, follow [Install](docs/install.md). If antivirus or EDR software flags sshctl on Windows, see [When antivirus or EDR flags sshctl](docs/install.md#when-antivirus-or-edr-flags-sshctl).
 
 ## Documentation
 
