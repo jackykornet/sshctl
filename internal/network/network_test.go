@@ -105,6 +105,7 @@ func TestReason(t *testing.T) {
 		{"nil", nil, ""},
 		{"no such host", &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: "acme.lcoal", IsNotFound: true}}, "no such host"},
 		{"refused", refused, "connection refused"},
+		{"DNS timed out", &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "i/o timeout", Name: "dc01.acme.local", IsTimeout: true}}, "timed out"},
 		{"timed out", context.DeadlineExceeded, "timed out"},
 		{"wrapped in DownError", &DownError{Alias: "web", Err: context.DeadlineExceeded}, "timed out"},
 		{"other", errors.New("dial tcp: something odd"), "something odd"},

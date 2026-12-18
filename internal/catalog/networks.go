@@ -107,7 +107,8 @@ func (c *Catalog) EditNetwork(name, probe string) error {
 }
 
 // RenameNetwork renames the Network old to name, and every Space and Group
-// that names it with it.
+// that names it with it. It refuses, with ErrNetworkInUse, a name that a
+// Space or Group names already although no Network has it.
 func (c *Catalog) RenameNetwork(old, name string) error {
 	if err := network.CheckName(name); err != nil {
 		return err
@@ -121,6 +122,11 @@ func (c *Catalog) RenameNetwork(old, name string) error {
 			return nil
 		case cfg.NetworkIndex(name) >= 0:
 			return fmt.Errorf("%w: %s", ErrNetworkExists, name)
+		}
+		// A Space or Group that names name with no record would start
+		// needing the renamed Network without anyone choosing it.
+		if users := config.NetworkUsers(cfg.Spaces, cfg.Groups, name); len(users) > 0 {
+			return fmt.Errorf("%w: %s, which has no record, is still named by %s; choose another for them first", ErrNetworkInUse, name, strings.Join(users, ", "))
 		}
 		cfg.Networks[i].Name = name
 		for j := range cfg.Spaces {

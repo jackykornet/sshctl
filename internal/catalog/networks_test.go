@@ -184,3 +184,21 @@ func TestNetworkForIgnoresAnUnreadableSSHConfig(t *testing.T) {
 		t.Errorf("NetworkFor = %v, %v, %v, want none and no error", n, ok, err)
 	}
 }
+
+// TestRenameRefusesANameAGroupNamesWithNoRecord: renaming onto a name a
+// Group names with no record would make it need a Network nobody chose
+// for it.
+func TestRenameRefusesANameAGroupNamesWithNoRecord(t *testing.T) {
+	tr := newTree(t, true, "")
+	cfg := config.New()
+	cfg.Networks = []network.Network{{Name: "acme", Probe: "dc01.acme.local:389"}}
+	cfg.Groups = []config.Group{{Name: "db", Network: "globex"}}
+	tr.seed(t, cfg)
+	err := tr.cat.RenameNetwork("acme", "globex")
+	if !errors.Is(err, ErrNetworkInUse) || !strings.Contains(err.Error(), "group db") {
+		t.Errorf("RenameNetwork onto a missing name = %v, want ErrNetworkInUse naming group db", err)
+	}
+	if got := tr.config(t).Networks[0].Name; got != "acme" {
+		t.Errorf("network renamed to %q, want it left as acme", got)
+	}
+}

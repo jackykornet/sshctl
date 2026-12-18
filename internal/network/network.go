@@ -128,6 +128,9 @@ func Reason(err error) string {
 	case err == nil:
 		return ""
 	case errors.As(err, &dns):
+		if dns.IsTimeout {
+			return "timed out"
+		}
 		if dns.IsNotFound {
 			return "no such host"
 		}
