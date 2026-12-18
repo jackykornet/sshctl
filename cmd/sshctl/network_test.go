@@ -192,7 +192,7 @@ func TestNetworkCommands(t *testing.T) {
 	if !errors.Is(err, errNetworkDown) {
 		t.Errorf("network check = %v, want errNetworkDown", err)
 	}
-	if want := "acme-vpn             down: dc01.acme.local:389 does not answer\nglobex               up\n"; out.String() != want {
+	if want := "acme-vpn             down: dc01.acme.local:389 does not answer (timeout)\nglobex               up\n"; out.String() != want {
 		t.Errorf("network check printed %q, want %q", out.String(), want)
 	}
 	if err := run("network", "check", "globex"); err != nil {

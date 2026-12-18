@@ -88,3 +88,29 @@ func TestCheckMessage(t *testing.T) {
 		t.Errorf("Check(down, no alias) = %v, want %q", err, want)
 	}
 }
+
+func TestReason(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := l.Addr().String()
+	l.Close()
+	refused := Probe(context.Background(), closed)
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"nil", nil, ""},
+		{"no such host", &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: "acme.lcoal", IsNotFound: true}}, "no such host"},
+		{"refused", refused, "connection refused"},
+		{"timed out", context.DeadlineExceeded, "timed out"},
+		{"wrapped in DownError", &DownError{Alias: "web", Err: context.DeadlineExceeded}, "timed out"},
+		{"other", errors.New("dial tcp: something odd"), "something odd"},
+	} {
+		if got := Reason(tc.err); got != tc.want {
+			t.Errorf("%s: Reason(%v) = %q, want %q", tc.name, tc.err, got, tc.want)
+		}
+	}
+}

@@ -13,6 +13,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
 )
@@ -115,6 +116,40 @@ func (e *DownError) Error() string {
 }
 
 func (e *DownError) Unwrap() error { return e.Err }
+
+// Reason says briefly why a probe failed, for "sshctl network check":
+// "no such host", "connection refused", "timed out", or else the last
+// part of err's message. It returns "" for nil.
+func Reason(err error) string {
+	if down, ok := err.(*DownError); ok {
+		err = down.Err
+	}
+	var dns *net.DNSError
+	switch {
+	case err == nil:
+		return ""
+	case errors.As(err, &dns):
+		if dns.IsNotFound {
+			return "no such host"
+		}
+		return dns.Err
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "connection refused"
+	case errors.Is(err, context.DeadlineExceeded) || isTimeout(err):
+		return "timed out"
+	}
+	msg := err.Error()
+	if i := strings.LastIndex(msg, ": "); i >= 0 {
+		msg = msg[i+2:]
+	}
+	return msg
+}
+
+// isTimeout reports whether err is a network timeout.
+func isTimeout(err error) bool {
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
+}
 
 // Check probes n for alias ("" when n is checked on its own) with probe,
 // and returns a *DownError when it does not answer.

@@ -108,7 +108,8 @@ func (a *app) networkList(in input) error {
 var errNetworkDown = errors.New("a network is down")
 
 // networkCheck probes one Network, or every one at once, and prints "up" or
-// "down" for each. It fails when any is down.
+// "down" for each, with why: a mistyped host reads "no such host", not as a
+// network that is off. It fails when any is down.
 func (a *app) networkCheck(in input) error {
 	if len(in.args) > 1 {
 		return errUsage
@@ -134,7 +135,7 @@ func (a *app) networkCheck(in input) error {
 	for i, n := range networks {
 		state := "up"
 		if errs[i] != nil {
-			state, down = "down: "+n.Probe+" does not answer", true
+			state, down = "down: "+n.Probe+" does not answer ("+network.Reason(errs[i])+")", true
 		}
 		fmt.Fprintf(a.out, "%-20s %s\n", n.Name, state)
 	}
