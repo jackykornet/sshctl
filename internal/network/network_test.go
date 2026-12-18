@@ -13,7 +13,7 @@ func TestCheckName(t *testing.T) {
 			t.Errorf("CheckName(%q) = %v, want nil", name, err)
 		}
 	}
-	for _, name := range []string{"", "none", "inherit", "a b", "a/b", "42"} {
+	for _, name := range []string{"", "none", "inherit", "a b", "a/b", "42", "-acme"} {
 		if err := CheckName(name); !errors.Is(err, ErrName) {
 			t.Errorf("CheckName(%q) = %v, want ErrName", name, err)
 		}

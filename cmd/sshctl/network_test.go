@@ -262,3 +262,13 @@ func TestConnectAnywayToANonConnectionChecksNoNetwork(t *testing.T) {
 		t.Errorf("ran %v and probed %v, want ssh run and nothing probed", *ran, probed())
 	}
 }
+
+func TestNetworkCheckWithNoNetworksSaysSo(t *testing.T) {
+	a, out := cliTree(t, "", config.New(), "")
+	if err := a.execute([]string{"network", "check"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "No networks; add one with: sshctl network add") {
+		t.Errorf("network check printed %q, want the hint", out.String())
+	}
+}

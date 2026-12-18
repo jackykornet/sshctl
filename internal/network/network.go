@@ -48,7 +48,8 @@ var (
 )
 
 // CheckName refuses an empty name, one with spaces or a "/", one made only
-// of digits, and the words None and Inherit, which choose no Network.
+// of digits, one starting with "-", which the CLI would read as an option,
+// and the words None and Inherit, which choose no Network.
 func CheckName(name string) error {
 	switch {
 	case name == "":
@@ -57,6 +58,8 @@ func CheckName(name string) error {
 		return fmt.Errorf("%w: %q chooses no network", ErrName, name)
 	case strings.ContainsFunc(name, unicode.IsSpace) || strings.Contains(name, "/"):
 		return fmt.Errorf("%w %q: no spaces or /", ErrName, name)
+	case strings.HasPrefix(name, "-"):
+		return fmt.Errorf("%w %q: a name may not start with -", ErrName, name)
 	case strings.Trim(name, "0123456789") == "":
 		return fmt.Errorf("%w %q: a name may not be only digits", ErrName, name)
 	}

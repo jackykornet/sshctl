@@ -131,6 +131,10 @@ func (a *app) networkCheck(in input) error {
 		}
 		networks = networks[i : i+1]
 	}
+	if len(networks) == 0 {
+		fmt.Fprintf(a.out, "No networks; add one with: sshctl network add <name> %s\n", network.ProbeSyntax)
+		return nil
+	}
 	errs := probeAll(a.prober(), networks)
 	down := false
 	for i, n := range networks {
