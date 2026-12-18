@@ -12,6 +12,7 @@ sshctl is one executable. It runs your installed OpenSSH client, so every system
 - [Windows](#windows)
 - [Building from source](#building-from-source)
 - [Manual download on Linux](#manual-download-on-linux)
+- [Verifying a download](#verifying-a-download)
 - [Removing sshctl's files](#removing-sshctls-files)
 
 Once it works, the [Guide](guide.md) shows what to do with it, and [Shell completion](guide.md#shell-completion) how to complete commands and aliases with `Tab`.
@@ -26,7 +27,7 @@ Each [GitHub Release](https://github.com/jackykornet/sshctl/releases) has an exe
 | macOS | `sshctl_<version>_darwin_amd64.tar.gz` (Intel) | `sshctl_<version>_darwin_arm64.tar.gz` (Apple silicon) |
 | Windows | `sshctl_<version>_windows_amd64.exe` (or `.zip`) | `sshctl_<version>_windows_arm64.exe` (or `.zip`) |
 
-`<version>` is the release tag, such as `v0.7.0`. Each archive holds the same executable, named like the archive without its extension. The Linux executable is static (built without cgo), so it runs on glibc and musl systems alike.
+`<version>` is the release tag, such as `v0.7.0`. Each archive holds the same executable, named like the archive without its extension. Releases after v0.10.0 also have a `SHA256SUMS` file and a build provenance attestation for every download, so you can check that a file is the one GitHub built from this repository: see [Verifying a download](#verifying-a-download). `install.sh` checks the checksum itself. The Linux executable is static (built without cgo), so it runs on glibc and musl systems alike.
 
 The Workspace needs Windows 10 version 1809 or newer, because it uses ConPTY for its pseudo-terminals. The other commands do not.
 
@@ -173,6 +174,8 @@ Then download and install the release for your architecture, as root:
 VERSION=v0.7.0   # the latest tag on the Releases page
 ARCH=amd64       # or arm64
 curl -fsSLO "https://github.com/jackykornet/sshctl/releases/download/${VERSION}/sshctl_${VERSION}_linux_${ARCH}.tar.gz"
+curl -fsSLO "https://github.com/jackykornet/sshctl/releases/download/${VERSION}/SHA256SUMS"
+grep " sshctl_${VERSION}_linux_${ARCH}.tar.gz$" SHA256SUMS | sha256sum -c -
 tar -xzf "sshctl_${VERSION}_linux_${ARCH}.tar.gz"
 install -m 755 "sshctl_${VERSION}_linux_${ARCH}" /usr/local/bin/sshctl
 ```
@@ -201,6 +204,8 @@ Download the archive for your Mac, `arm64` for Apple silicon or `amd64` for Inte
 VERSION=v0.7.0   # the latest tag on the Releases page
 ARCH=arm64       # or amd64 on an Intel Mac
 curl -fsSLO "https://github.com/jackykornet/sshctl/releases/download/${VERSION}/sshctl_${VERSION}_darwin_${ARCH}.tar.gz"
+curl -fsSLO "https://github.com/jackykornet/sshctl/releases/download/${VERSION}/SHA256SUMS"
+grep " sshctl_${VERSION}_darwin_${ARCH}.tar.gz$" SHA256SUMS | shasum -a 256 -c -
 tar -xzf "sshctl_${VERSION}_darwin_${ARCH}.tar.gz"
 sudo mkdir -p /usr/local/bin
 sudo install -m 755 "sshctl_${VERSION}_darwin_${ARCH}" /usr/local/bin/sshctl
@@ -252,7 +257,7 @@ $path = [Environment]::GetEnvironmentVariable("Path", "User")
 [Environment]::SetEnvironmentVariable("Path", "$path;$dir", "User")
 ```
 
-Use the file name you downloaded. Open a new terminal so it sees the new `PATH`. The Workspace needs Windows 10 version 1809 or newer; the other commands do not.
+Use the file name you downloaded. To check the download first, see [Verifying a download](#verifying-a-download). Open a new terminal so it sees the new `PATH`. The Workspace needs Windows 10 version 1809 or newer; the other commands do not.
 
 Check that it worked:
 
@@ -302,11 +307,33 @@ Without `install.sh`, download the archive for your architecture from the [Relea
 VERSION=v0.7.0   # the latest tag on the Releases page
 ARCH=amd64       # or arm64
 curl -fsSLO "https://github.com/jackykornet/sshctl/releases/download/${VERSION}/sshctl_${VERSION}_linux_${ARCH}.tar.gz"
+curl -fsSLO "https://github.com/jackykornet/sshctl/releases/download/${VERSION}/SHA256SUMS"
+grep " sshctl_${VERSION}_linux_${ARCH}.tar.gz$" SHA256SUMS | sha256sum -c -
 tar -xzf "sshctl_${VERSION}_linux_${ARCH}.tar.gz"
 sudo install -m 755 "sshctl_${VERSION}_linux_${ARCH}" /usr/local/bin/sshctl
 ```
 
 Check and uninstall it as in your distribution's section.
+
+## Verifying a download
+
+Releases after v0.10.0 publish `SHA256SUMS`, the SHA-256 of every download, and a build provenance attestation for each download. `install.sh` checks the checksum and installs nothing when it does not match; the manual steps above check it with `sha256sum -c` (or `shasum -a 256 -c` on macOS), which prints `OK` for a good file. Releases up to v0.10.0 have no `SHA256SUMS`; leave out those two lines to install one of them.
+
+On Windows, download `SHA256SUMS` from the same release into the same folder, then compare in PowerShell (it prints `True` for a good file):
+
+```powershell
+$file = "sshctl_v0.11.0_windows_amd64.exe"   # the file you downloaded
+$line = Select-String -Path "$HOME\Downloads\SHA256SUMS" -Pattern " $file$"
+(Get-FileHash "$HOME\Downloads\$file" -Algorithm SHA256).Hash -eq $line.Line.Split(" ")[0]
+```
+
+The checksum shows the file is the one the release lists. The attestation also shows who built it: GitHub signs a record that the release workflow of `jackykornet/sshctl` built that exact file, which the [GitHub CLI](https://cli.github.com/) checks on any system:
+
+```sh
+gh attestation verify sshctl_v0.11.0_linux_amd64.tar.gz --repo jackykornet/sshctl
+```
+
+It ends with `Verification succeeded!` for a file built by this repository's release workflow, and fails for any other file.
 
 ## Removing sshctl's files
 
