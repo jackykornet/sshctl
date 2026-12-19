@@ -79,7 +79,8 @@ func newTunnelProcessModel(t *testing.T, s script) *Model {
 		t.Skip("uses POSIX-only tools")
 	}
 	f := entriesCatalog(t, tunnelEntries(), config.Config{})
-	l := &launches{conns: f.conns(t), argv: s.argv}
+	l := newRealLaunch(f)
+	l.argv = s.argv
 	m, err := New(Options{Catalog: f, Launch: l})
 	if err != nil {
 		t.Fatal(err)

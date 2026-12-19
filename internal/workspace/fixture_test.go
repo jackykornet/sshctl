@@ -1,10 +1,12 @@
 package workspace
 
 import (
+	"context"
 	"errors"
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -12,7 +14,6 @@ import (
 	"github.com/sshctl/sshctl/internal/catalog/catalogtest"
 	"github.com/sshctl/sshctl/internal/config"
 	"github.com/sshctl/sshctl/internal/launch"
-	"github.com/sshctl/sshctl/internal/network"
 	"github.com/sshctl/sshctl/internal/openssh"
 )
 
@@ -149,17 +150,6 @@ func (c *testCatalog) setHosts(t testing.TB, hosts string) {
 	t.Helper()
 	if err := os.WriteFile(c.tree.SSH.SSHConfig, []byte(openssh.IncludeLine+"\n"+hosts), 0o600); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// conns returns the Connections c lists at each call, for launches.conns.
-func (c *testCatalog) conns(t testing.TB) func() []Entry {
-	return func() []Entry {
-		snap, err := c.Catalog.Snapshot() // not counted as a load
-		if err != nil {
-			t.Error(err)
-		}
-		return snap.Entries
 	}
 }
 
@@ -307,68 +297,45 @@ func (c *testCatalog) DeleteGroup(space, name string) error {
 	return c.Catalog.DeleteGroup(space, name)
 }
 
-// launches is the fake Launch seam (Options.Launch). It refuses as the
-// Launch module does, from the Connections conns lists: an Orphaned
-// connection, a Connection with no Tunnels for a tunnel, and an alias that
-// is no Connection except for a login. The Network an alias needs is in
-// networks; Wait probes each one a Launch needs once, counting probes, and
-// refuses the aliases that need one up says is down (nil up: every one
-// answers) with a *network.DownError. Every other alias Wait records in
-// calls, with its Launch, and gives argv(alias), by default the test binary
-// with no tests, a process that exits at once on every platform; the
-// aliases in fail it refuses with "no route to host" instead.
-type launches struct {
-	conns    func() []Entry
+// realLaunch is Options.Launch for tests: the real Launch module
+// (internal/launch) over a testCatalog's catalog, so its refusals and the
+// Networks it probes are the module's own, read from the stored config.
+// Networks are probed with probe, a scriptedProber. It is adapted to the
+// Workspace's Launch seam as cmd/sshctl's workspaceLauncher is, but for the
+// argv: every alias the module accepts it records in calls, with its Launch,
+// and gives argv(alias), by default the test binary with no tests, a process
+// that exits at once on every platform; the aliases in fail it refuses with
+// "no route to host" instead.
+type realLaunch struct {
+	launcher *launch.Launcher
+	probe    *scriptedProber
 	argv     func(alias string) []string
 	fail     []string
-	networks map[string]network.Network
-	up       func(network.Network) bool
-	probes   int
 	calls    []commandCall
 }
 
-func (f *launches) Plan(aliases []string, l Launch) (LaunchPlan, error) {
-	entries := f.conns()
-	rs := make([]LaunchResult, len(aliases))
-	needs := map[int]network.Network{}
-	var nets []network.Network
-	for i, alias := range aliases {
-		rs[i].Alias = alias
-		j := slices.IndexFunc(entries, func(e Entry) bool { return e.Alias == alias })
-		switch {
-		case j < 0 && l.Kind() != launch.Login:
-			rs[i].Err = &launch.Refusal{Alias: alias, Err: launch.ErrNotAConnection}
-		case j < 0:
-		case entries[j].Orphaned:
-			rs[i].Err = &launch.Refusal{Alias: alias, Err: launch.ErrOrphaned}
-		case l.Kind() == launch.Tunnels && len(entries[j].Tunnels) == 0:
-			rs[i].Err = &launch.Refusal{Alias: alias, Err: launch.ErrNoTunnels}
-		default:
-			if n, ok := f.networks[alias]; ok {
-				needs[i] = n
-				if !slices.Contains(nets, n) {
-					nets = append(nets, n)
-				}
-			}
-		}
+// newRealLaunch returns a realLaunch over c whose Networks all answer.
+func newRealLaunch(c *testCatalog) *realLaunch {
+	p := &scriptedProber{}
+	return &realLaunch{launcher: launch.New(c.Catalog, p.probe), probe: p}
+}
+
+func (f *realLaunch) Plan(aliases []string, l Launch) (LaunchPlan, error) {
+	p, err := f.launcher.Plan(aliases, l.Kind())
+	if err != nil {
+		return LaunchPlan{}, err
 	}
 	var names []string
-	for _, n := range nets {
+	for _, n := range p.Networks {
 		names = append(names, n.Name)
 	}
 	return LaunchPlan{Networks: names, Wait: func() []LaunchResult {
-		down := map[string]bool{}
-		for _, n := range nets {
-			f.probes++
-			down[n.Name] = f.up != nil && !f.up(n)
-		}
-		out := slices.Clone(rs)
-		for i := range out {
-			alias := out[i].Alias
-			if n, ok := needs[i]; ok && down[n.Name] {
-				out[i].Err = &network.DownError{Alias: alias, Network: n, Err: errors.New("timeout")}
-			}
-			if out[i].Err != nil {
+		rs := p.Wait(context.Background())
+		out := make([]LaunchResult, len(rs))
+		for i, r := range rs {
+			alias := r.Target.Alias
+			out[i] = LaunchResult{Alias: alias, Err: r.Err}
+			if r.Err != nil {
 				continue
 			}
 			f.calls = append(f.calls, commandCall{alias, l})
@@ -386,12 +353,39 @@ func (f *launches) Plan(aliases []string, l Launch) (LaunchPlan, error) {
 }
 
 // started returns the aliases Wait gave an argv or a failure, in order.
-func (f *launches) started() []string {
+func (f *realLaunch) started() []string {
 	var out []string
 	for _, c := range f.calls {
 		out = append(out, c.alias)
 	}
 	return out
+}
+
+// scriptedProber is the Network probe of a realLaunch: probe n (counting
+// from 0) answers as up[n] says, the last one repeated, and every probe
+// answers while up is empty. It counts the probes run.
+type scriptedProber struct {
+	mu     sync.Mutex
+	up     []bool
+	probes int
+}
+
+func (p *scriptedProber) probe(context.Context, string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	n := p.probes
+	p.probes++
+	if len(p.up) == 0 || p.up[min(n, len(p.up)-1)] {
+		return nil
+	}
+	return errors.New("timeout")
+}
+
+// count returns how many probes have run.
+func (p *scriptedProber) count() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.probes
 }
 
 // launchArgv plans l for alias through m's Launch seam and waits, as the
@@ -435,7 +429,7 @@ func reconnectTab(m *Model, sess *Session) error {
 // catalogRecorder records what a Workspace asks of its Launch seam, and
 // through its testCatalog which Connections were recorded as opened.
 type catalogRecorder struct {
-	*launches
+	*realLaunch
 	*testCatalog
 }
 
@@ -446,7 +440,7 @@ func endSession(m *Model, sess *Session, code int) {
 }
 
 // newRecordingModel returns an 80x12 Workspace over entriesCatalog(entries)
-// whose fake Launch seam (launches) records each Launch and runs the test
+// whose Launch seam, a realLaunch, records each Launch and runs the test
 // binary with no tests, a process that exits at once on every platform. It
 // fails for the aliases in fail.
 func newRecordingModel(t *testing.T, entries []Entry, fail ...string) (*Model, *catalogRecorder) {
@@ -457,8 +451,10 @@ func newRecordingModel(t *testing.T, entries []Entry, fail ...string) (*Model, *
 // newRecordingTestModel is newRecordingModel over the testCatalog c.
 func newRecordingTestModel(t *testing.T, c *testCatalog, fail ...string) (*Model, *catalogRecorder) {
 	t.Helper()
-	r := &catalogRecorder{launches: &launches{conns: c.conns(t), fail: fail}, testCatalog: c}
-	return newLaunchModel(t, c, r.launches), r
+	l := newRealLaunch(c)
+	l.fail = fail
+	r := &catalogRecorder{realLaunch: l, testCatalog: c}
+	return newLaunchModel(t, c, l), r
 }
 
 // newLaunchModel returns an 80x12 Workspace over c whose Launch seam is l.

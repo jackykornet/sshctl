@@ -129,6 +129,27 @@ func TestATunnelsLaunchRefusesNoTunnelsBeforeProbing(t *testing.T) {
 	}
 }
 
+func TestAnOrphanedConnectionIsRefusedBeforeProbing(t *testing.T) {
+	tr := catalogtest.NewTree(t, "", config.Config{
+		Groups:       []config.Group{{Name: "lab", Network: "globex"}},
+		Connections:  map[string]config.Connection{"gone": {Alias: "gone", Group: "lab"}},
+		Networks:     []network.Network{{Name: "globex", Probe: "10.9.0.1:22"}},
+		Experimental: config.Experimental{Network: true},
+	})
+	p := &fakeProber{}
+	plan, err := launch.New(tr.Catalog, p.probe).Plan([]string{"gone"}, launch.Login)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := plan.Wait(context.Background())
+	if len(plan.Networks) != 0 || len(p.addrs()) != 0 {
+		t.Errorf("Networks %+v, probed %q, want none for an Orphaned connection", plan.Networks, p.addrs())
+	}
+	if len(got) != 1 || !errors.Is(got[0].Err, launch.ErrOrphaned) {
+		t.Errorf("Wait = %+v, want gone refused as Orphaned", got)
+	}
+}
+
 func TestATunnelsLaunchTargetsEveryTunnel(t *testing.T) {
 	l, _ := tree(t, true, "dc01:389")
 	plan, err := l.Plan([]string{"api"}, launch.Tunnels)
