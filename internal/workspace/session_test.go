@@ -10,6 +10,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/sshctl/sshctl/internal/config"
 )
 
 // script is a Session command for each platform: sh stands in for ssh on
@@ -31,10 +32,10 @@ func newSessionModel(t *testing.T, s script) (*Model, *[]string) {
 	if runtime.GOOS == "windows" && s.cmd == "" {
 		t.Skip("uses POSIX-only tools")
 	}
-	f := &fakeCatalog{entries: []Entry{{Alias: "alpha"}, {Alias: "beta"}}}
+	f := entriesCatalog(t, []Entry{{Alias: "alpha"}, {Alias: "beta"}}, config.Config{})
 	m, err := New(Options{
 		Catalog:         f,
-		Launch:          &launches{conns: func() []Entry { return f.entries }, argv: s.argv},
+		Launch:          &launches{conns: f.conns(t), argv: s.argv},
 		ScrollbackLines: 100,
 	})
 	if err != nil {

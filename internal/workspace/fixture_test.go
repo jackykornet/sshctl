@@ -606,6 +606,17 @@ func (c *testCatalog) setHosts(t testing.TB, hosts string) {
 	}
 }
 
+// conns returns the Connections c lists at each call, for launches.conns.
+func (c *testCatalog) conns(t testing.TB) func() []Entry {
+	return func() []Entry {
+		snap, err := c.Catalog.Snapshot() // not counted as a load
+		if err != nil {
+			t.Error(err)
+		}
+		return snap.Entries
+	}
+}
+
 // spec returns alias as c lists it now, as a Spec, and whether c lists it.
 func (c *testCatalog) spec(t testing.TB, alias string) (Spec, bool) {
 	t.Helper()
@@ -914,14 +925,7 @@ func newRecordingCatalogModel(t *testing.T, f *fakeCatalog, fail ...string) (*Mo
 // newRecordingTestModel is newRecordingModel over the testCatalog c.
 func newRecordingTestModel(t *testing.T, c *testCatalog, fail ...string) (*Model, *catalogRecorder) {
 	t.Helper()
-	entries := func() []Entry {
-		snap, err := c.Catalog.Snapshot() // not counted as a load
-		if err != nil {
-			t.Fatal(err)
-		}
-		return snap.Entries
-	}
-	r := &catalogRecorder{launches: &launches{conns: entries, fail: fail}, testCatalog: c}
+	r := &catalogRecorder{launches: &launches{conns: c.conns(t), fail: fail}, testCatalog: c}
 	return newLaunchModel(t, c, r.launches), r
 }
 
