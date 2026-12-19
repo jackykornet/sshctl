@@ -11,9 +11,8 @@ import (
 	"github.com/sshctl/sshctl/internal/network"
 )
 
-// The network commands manage Networks (ADR-0014). connect checks a
-// Connection's Network through the Launch module (launcher); checkNetwork is
-// the check tunnel, group connect, Bootstrap and Provision still make first.
+// The network commands manage Networks (ADR-0014). Every way the CLI starts
+// ssh checks a Connection's Network through the Launch module (launcher).
 
 // prober is how a's checks probe a Network: a.probe, or network.Probe.
 func (a *app) prober() network.Prober {
@@ -26,15 +25,15 @@ func (a *app) prober() network.Prober {
 // launcher is the Launch module over a's catalog and prober.
 func (a *app) launcher() *launch.Launcher { return launch.New(a.catalog(), a.prober()) }
 
-// checkNetwork returns a *network.DownError when the Network alias needs
-// does not answer, and nil when it does or none applies (always, while the
-// Experimental feature network is off).
-func (a *app) checkNetwork(alias string) error {
-	n, ok, err := a.catalog().NetworkFor(alias)
-	if err != nil || !ok {
-		return err
+// launchOne plans a Launch of kind for alias and waits for its Network: it
+// returns alias's Target, or the Launch module's refusal.
+func (a *app) launchOne(ctx context.Context, alias string, kind launch.Kind) (launch.Target, error) {
+	plan, err := a.launcher().Plan([]string{alias}, kind)
+	if err != nil {
+		return launch.Target{}, err
 	}
-	return network.Check(context.Background(), a.prober(), alias, n)
+	r := plan.Wait(ctx)[0]
+	return r.Target, r.Err
 }
 
 // networkAdd saves a Network: args are its name and probe.

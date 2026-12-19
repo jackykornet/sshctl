@@ -1,13 +1,16 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
-	"slices"
+	"os"
+	"os/signal"
 	"sort"
 	"strconv"
 
 	"github.com/sshctl/sshctl/internal/catalog"
+	"github.com/sshctl/sshctl/internal/launch"
 	"github.com/sshctl/sshctl/internal/network"
 	"github.com/sshctl/sshctl/internal/platform"
 )
@@ -50,7 +53,9 @@ func (a *app) groupMove(space spaceOption, in input) error {
 }
 
 // groupConnect opens a terminal window for each Connection of the Group
-// arg, or with 0 each ungrouped Connection of the Space.
+// arg, or with 0 each ungrouped Connection of the Space. The Launch module
+// probes each Network once, before any window opens; a Connection it
+// refuses is reported as skipped and the rest open.
 func (a *app) groupConnect(space spaceOption, in input) error {
 	args := in.args
 	if len(args) != 1 {
@@ -77,13 +82,29 @@ func (a *app) groupConnect(space spaceOption, in input) error {
 		}
 		return fmt.Errorf("group %q has no Connections", group)
 	}
-	reachable, skipped := a.reachable(snap, names)
+	plan, err := a.launcher().Plan(names, launch.Login)
+	if err != nil {
+		return err
+	}
+	// Ctrl-C stops the probes; no window has opened yet.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	results := plan.Wait(ctx)
+	interrupted := ctx.Err()
+	stop()
+	if interrupted != nil {
+		return interrupted
+	}
 	open := a.openTerminal
 	if open == nil {
 		open = platform.OpenSSH
 	}
-	for _, n := range reachable {
-		if err := open(n, snap.SpaceIdentity(ref)); err != nil {
+	var skipped []error
+	for _, r := range results {
+		if r.Err != nil {
+			skipped = append(skipped, r.Err)
+			continue
+		}
+		if err := open(r.Target.Alias, r.Target.Identity); err != nil {
 			return err
 		}
 	}
@@ -91,45 +112,16 @@ func (a *app) groupConnect(space spaceOption, in input) error {
 		fmt.Fprintln(a.err, "sshctl: skipped "+err.Error())
 	}
 	if len(skipped) > 0 {
-		return fmt.Errorf("skipped %d of %d Connections: their network is down", len(skipped), len(names))
+		reason := ": their network is down"
+		for _, err := range skipped {
+			var down *network.DownError
+			if !errors.As(err, &down) {
+				reason = ""
+			}
+		}
+		return fmt.Errorf("skipped %d of %d Connections%s", len(skipped), len(names), reason)
 	}
 	return nil
-}
-
-// reachable splits aliases into those whose Network answers or that need
-// none, and the errors of those whose Network is down. It probes each
-// Network once, all at once, before any window opens. While the
-// Experimental feature network is off, every alias is reachable.
-func (a *app) reachable(snap catalog.Snapshot, aliases []string) (ok []string, skipped []error) {
-	if !snap.Experimental.On(catalog.FeatureNetwork) {
-		return aliases, nil
-	}
-	needs := map[string]network.Network{}
-	var networks []network.Network
-	for _, alias := range aliases {
-		e, _ := snap.Entry(alias)
-		if n, has := snap.Network(e.Space, e.Group); has {
-			if !slices.ContainsFunc(networks, func(m network.Network) bool { return m.Name == n.Name }) {
-				networks = append(networks, n)
-			}
-			needs[alias] = n
-		}
-	}
-	errs := probeAll(a.prober(), networks)
-	down := map[string]error{}
-	for i, n := range networks {
-		if errs[i] != nil {
-			down[n.Name] = errors.Unwrap(errs[i])
-		}
-	}
-	for _, alias := range aliases {
-		if n, has := needs[alias]; has && down[n.Name] != nil {
-			skipped = append(skipped, &network.DownError{Alias: alias, Network: n, Err: down[n.Name]})
-			continue
-		}
-		ok = append(ok, alias)
-	}
-	return ok, skipped
 }
 
 // withGroup finds the Group arg (see findGroup) and runs do with its Space,

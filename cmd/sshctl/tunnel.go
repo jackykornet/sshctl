@@ -2,13 +2,15 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
 	"strings"
 
-	"github.com/sshctl/sshctl/internal/openssh"
+	"github.com/sshctl/sshctl/internal/catalog"
+	"github.com/sshctl/sshctl/internal/launch"
 	"github.com/sshctl/sshctl/internal/tunnel"
 )
 
@@ -22,28 +24,23 @@ func (a *app) tunnelRun(in input) error {
 		return errUsage
 	}
 	alias := args[0]
-	tunnels, err := a.catalog().Tunnels(alias)
-	if err != nil {
+	target, err := a.launchOne(context.Background(), alias, launch.Tunnels)
+	switch {
+	case errors.Is(err, launch.ErrNoTunnels):
+		return fmt.Errorf("%w; add one with: sshctl tunnel add %s %s", err, alias, tunnel.SpecSyntax)
+	case errors.Is(err, launch.ErrNotAConnection):
+		return fmt.Errorf("%w %q", catalog.ErrUnknownConnection, alias)
+	case err != nil:
 		return err
 	}
-	if len(tunnels) == 0 {
-		return fmt.Errorf("%s has no tunnels; add one with: sshctl tunnel add %s %s", alias, alias, tunnel.SpecSyntax)
-	}
-	if err := a.checkNetwork(alias); err != nil {
-		return err
-	}
-	key, err := a.identityFor(alias)
-	if err != nil {
-		return err
-	}
-	printTunnels(a.out, withAlias(alias, tunnels), false)
+	printTunnels(a.out, withAlias(alias, target.Tunnels), false)
 	fmt.Fprintln(a.out, "Press Ctrl-C to stop.")
 	// Ctrl-C reaches ssh too, which stops; sshctl waits for it so it can
 	// return ssh's exit status rather than die first.
 	interrupt := make(chan os.Signal, 1)
 	signal.Notify(interrupt, os.Interrupt)
 	defer signal.Stop(interrupt)
-	return a.runSSH(context.Background(), openssh.TunnelArgs(alias, key, tunnels, false), nil)
+	return a.runSSH(context.Background(), target.TunnelArgs(false), nil)
 }
 
 // tunnelAdd saves a Tunnel, given as a spec, on a Connection.

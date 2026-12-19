@@ -588,15 +588,11 @@ func (a *app) connect(in input) error {
 	if alias == "" {
 		return errUsage
 	}
-	plan, err := a.launcher().Plan([]string{alias}, launch.Login)
+	target, err := a.launchOne(context.Background(), alias, launch.Login)
 	if err != nil {
 		return err
 	}
-	r := plan.Wait(context.Background())[0]
-	if r.Err != nil {
-		return r.Err
-	}
-	if err := a.runSSH(context.Background(), r.Target.LoginArgs(remote...), nil); err != nil {
+	if err := a.runSSH(context.Background(), target.LoginArgs(remote...), nil); err != nil {
 		return err
 	}
 	return a.recordHistory(alias)
