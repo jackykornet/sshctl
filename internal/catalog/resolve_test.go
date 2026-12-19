@@ -1,9 +1,13 @@
-package catalog
+package catalog_test
 
 import (
 	"errors"
 	"strings"
 	"testing"
+
+	. "github.com/sshctl/sshctl/internal/catalog"
+	"github.com/sshctl/sshctl/internal/catalog/catalogtest"
+	"github.com/sshctl/sshctl/internal/config"
 )
 
 // resolveTree is a catalog with Spaces home (the default, 1), acme (2) and
@@ -11,20 +15,20 @@ import (
 // globex has none.
 func resolveTree(t *testing.T) Snapshot {
 	t.Helper()
-	tr := newTree(t, true, "")
+	tr := catalogtest.NewTree(t, "", config.Config{})
 	for _, op := range []func() error{
-		func() error { return tr.cat.RenameSpace("", "home") },
-		func() error { return tr.cat.AddSpace("acme") },
-		func() error { return tr.cat.AddSpaceAt("globex", 4) },
-		func() error { return tr.cat.AddGroup("", "prod") },
-		func() error { return tr.cat.AddGroup("acme", "prod") },
-		func() error { return tr.cat.AddGroup("acme", "data") },
+		func() error { return tr.Catalog.RenameSpace("", "home") },
+		func() error { return tr.Catalog.AddSpace("acme") },
+		func() error { return tr.Catalog.AddSpaceAt("globex", 4) },
+		func() error { return tr.Catalog.AddGroup("", "prod") },
+		func() error { return tr.Catalog.AddGroup("acme", "prod") },
+		func() error { return tr.Catalog.AddGroup("acme", "data") },
 	} {
 		if err := op(); err != nil {
 			t.Fatal(err)
 		}
 	}
-	snap, err := tr.cat.Snapshot()
+	snap, err := tr.Catalog.Snapshot()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,13 +127,13 @@ func TestFindGroupLooksInTheOneSpaceThatHasIt(t *testing.T) {
 }
 
 func TestFindGroupWithOneSpaceTakesNumbersAndZero(t *testing.T) {
-	tr := newTree(t, true, "")
+	tr := catalogtest.NewTree(t, "", config.Config{})
 	for _, name := range []string{"prod", "data"} {
-		if err := tr.cat.AddGroup("", name); err != nil {
+		if err := tr.Catalog.AddGroup("", name); err != nil {
 			t.Fatal(err)
 		}
 	}
-	snap, err := tr.cat.Snapshot()
+	snap, err := tr.Catalog.Snapshot()
 	if err != nil {
 		t.Fatal(err)
 	}

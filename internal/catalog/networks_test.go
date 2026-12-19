@@ -1,4 +1,4 @@
-package catalog
+package catalog_test
 
 import (
 	"errors"
@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	. "github.com/sshctl/sshctl/internal/catalog"
+	"github.com/sshctl/sshctl/internal/catalog/catalogtest"
 	"github.com/sshctl/sshctl/internal/config"
 	"github.com/sshctl/sshctl/internal/network"
 )
@@ -26,7 +28,6 @@ func TestNetworkResolvesGroupThenSpaceThenNone(t *testing.T) {
 		{"a name with no record counts as none", "", "gone", true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tr := newTree(t, true, "Host web\n")
 			cfg := config.New()
 			cfg.Networks = []network.Network{{Name: "acme", Probe: "dc01.acme.local:389"}, {Name: "globex", Probe: "10.0.0.1:22"}}
 			cfg.Spaces = append(cfg.Spaces, config.Space{Name: "work", Number: 2, Network: tc.space})
@@ -36,8 +37,8 @@ func TestNetworkResolvesGroupThenSpaceThenNone(t *testing.T) {
 				group = "prod"
 			}
 			cfg.Connections["web"] = config.Connection{Alias: "web", Space: "work", Group: group}
-			tr.seed(t, cfg)
-			snap, err := tr.cat.Snapshot()
+			tr := catalogtest.NewTree(t, "Host web\n", *cfg)
+			snap, err := tr.Catalog.Snapshot()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -52,32 +53,31 @@ func TestNetworkResolvesGroupThenSpaceThenNone(t *testing.T) {
 // TestNetworkForNeedsTheFeature: with the Experimental feature off, no
 // Connection needs a Network, so nothing is checked.
 func TestNetworkForNeedsTheFeature(t *testing.T) {
-	tr := newTree(t, true, "Host web\n")
 	cfg := config.New()
 	cfg.Networks = []network.Network{{Name: "acme", Probe: "dc01.acme.local:389"}}
 	cfg.Spaces[0].Network = "acme"
-	tr.seed(t, cfg)
-	if _, ok, err := tr.cat.NetworkFor("web"); err != nil || ok {
+	tr := catalogtest.NewTree(t, "Host web\n", *cfg)
+	if _, ok, err := tr.Catalog.NetworkFor("web"); err != nil || ok {
 		t.Fatalf("NetworkFor(feature off) = %v, %v, want none", ok, err)
 	}
-	if err := tr.cat.SetFeature(FeatureNetwork, true); err != nil {
+	if err := tr.Catalog.SetFeature(FeatureNetwork, true); err != nil {
 		t.Fatal(err)
 	}
 	// web is in ssh_config with no sshctl metadata: the default Space's.
-	n, ok, err := tr.cat.NetworkFor("web")
+	n, ok, err := tr.Catalog.NetworkFor("web")
 	if err != nil || !ok || n.Name != "acme" {
 		t.Fatalf("NetworkFor(feature on) = %v, %v, %v, want acme", n, ok, err)
 	}
 	// github.com is no Connection, as sshctl -c reaches: no Space, no
 	// Network.
-	if n, ok, err := tr.cat.NetworkFor("github.com"); err != nil || ok {
+	if n, ok, err := tr.Catalog.NetworkFor("github.com"); err != nil || ok {
 		t.Errorf("NetworkFor(no Connection) = %v, %v, %v, want none", n, ok, err)
 	}
 }
 
 func TestAddEditRenameRemoveNetwork(t *testing.T) {
-	tr := newTree(t, true, "")
-	cat := tr.cat
+	tr := catalogtest.NewTree(t, "", config.Config{})
+	cat := tr.Catalog
 	if err := cat.AddNetwork("acme", "dc01.acme.local:389"); err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func TestAddEditRenameRemoveNetwork(t *testing.T) {
 	if err := cat.RenameNetwork("acme", "acme-vpn"); err != nil {
 		t.Fatal(err)
 	}
-	cfg := tr.config(t)
+	cfg := tr.Config(t)
 	if want := []network.Network{{Name: "acme-vpn", Probe: "10.20.0.5:22"}}; !slices.Equal(cfg.Networks, want) {
 		t.Errorf("Networks = %v, want %v", cfg.Networks, want)
 	}
@@ -128,31 +128,30 @@ func TestAddEditRenameRemoveNetwork(t *testing.T) {
 	if err := cat.RemoveNetwork("acme-vpn"); err != nil {
 		t.Fatal(err)
 	}
-	cfg = tr.config(t)
+	cfg = tr.Config(t)
 	if len(cfg.Networks) != 0 || cfg.Spaces[0].Network != "" || cfg.Groups[0].Network != network.None {
 		t.Errorf("after remove: networks %v, space %q, group %q", cfg.Networks, cfg.Spaces[0].Network, cfg.Groups[0].Network)
 	}
 }
 
 func TestSetNetworkRefusesAnUnknownOne(t *testing.T) {
-	tr := newTree(t, true, "")
-	if err := tr.cat.AddGroup("", "prod"); err != nil {
+	tr := catalogtest.NewTree(t, "", config.Config{})
+	if err := tr.Catalog.AddGroup("", "prod"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tr.cat.SetGroupNetwork("", "prod", "gone"); !errors.Is(err, ErrUnknownNetwork) {
+	if err := tr.Catalog.SetGroupNetwork("", "prod", "gone"); !errors.Is(err, ErrUnknownNetwork) {
 		t.Errorf("SetGroupNetwork(gone) = %v, want ErrUnknownNetwork", err)
 	}
-	if err := tr.cat.SetSpaceNetwork("", "gone"); !errors.Is(err, ErrUnknownNetwork) {
+	if err := tr.Catalog.SetSpaceNetwork("", "gone"); !errors.Is(err, ErrUnknownNetwork) {
 		t.Errorf("SetSpaceNetwork(gone) = %v, want ErrUnknownNetwork", err)
 	}
 }
 
 func TestUnknownNetworkIsANotice(t *testing.T) {
-	tr := newTree(t, true, "")
 	cfg := config.New()
 	cfg.Spaces[0].Network = "gone"
-	tr.seed(t, cfg)
-	got := tr.config(t)
+	tr := catalogtest.NewTree(t, "", *cfg)
+	got := tr.Config(t)
 	if len(got.Notices) != 1 || !strings.Contains(got.Notices[0], `needs network "gone"`) {
 		t.Errorf("Notices = %q, want one about network gone", got.Notices)
 	}
@@ -165,22 +164,21 @@ func TestUnknownNetworkIsANotice(t *testing.T) {
 // needs ssh_config's aliases; when they cannot be read, it needs no
 // Network, so ssh runs and reports the problem itself.
 func TestNetworkForIgnoresAnUnreadableSSHConfig(t *testing.T) {
-	tr := newTree(t, true, "Host web\n")
 	cfg := config.New()
 	cfg.Networks = []network.Network{{Name: "acme", Probe: "dc01.acme.local:389"}}
 	cfg.Spaces[0].Network = "acme"
 	cfg.Experimental.Network = true
-	tr.seed(t, cfg)
-	if err := os.Remove(tr.ssh.SSHConfig); err != nil {
+	tr := catalogtest.NewTree(t, "Host web\n", *cfg)
+	if err := os.Remove(tr.SSH.SSHConfig); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Mkdir(tr.ssh.SSHConfig, 0o700); err != nil {
+	if err := os.Mkdir(tr.SSH.SSHConfig, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tr.ssh.Aliases(); err == nil {
+	if _, err := tr.SSH.Aliases(); err == nil {
 		t.Skip("a directory as ssh_config reads without error here")
 	}
-	if n, ok, err := tr.cat.NetworkFor("web"); err != nil || ok {
+	if n, ok, err := tr.Catalog.NetworkFor("web"); err != nil || ok {
 		t.Errorf("NetworkFor = %v, %v, %v, want none and no error", n, ok, err)
 	}
 }
@@ -189,16 +187,15 @@ func TestNetworkForIgnoresAnUnreadableSSHConfig(t *testing.T) {
 // Group names with no record would make it need a Network nobody chose
 // for it.
 func TestRenameRefusesANameAGroupNamesWithNoRecord(t *testing.T) {
-	tr := newTree(t, true, "")
 	cfg := config.New()
 	cfg.Networks = []network.Network{{Name: "acme", Probe: "dc01.acme.local:389"}}
 	cfg.Groups = []config.Group{{Name: "db", Network: "globex"}}
-	tr.seed(t, cfg)
-	err := tr.cat.RenameNetwork("acme", "globex")
+	tr := catalogtest.NewTree(t, "", *cfg)
+	err := tr.Catalog.RenameNetwork("acme", "globex")
 	if !errors.Is(err, ErrNetworkInUse) || !strings.Contains(err.Error(), "group db") {
 		t.Errorf("RenameNetwork onto a missing name = %v, want ErrNetworkInUse naming group db", err)
 	}
-	if got := tr.config(t).Networks[0].Name; got != "acme" {
+	if got := tr.Config(t).Networks[0].Name; got != "acme" {
 		t.Errorf("network renamed to %q, want it left as acme", got)
 	}
 }

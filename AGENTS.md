@@ -43,7 +43,7 @@ Tests use Go's `testing` package. Workspace tests go through these seams:
 - **Emulator-only pane** (`selection_test.go`): `newPaneModel(t, out)` opens a Session whose runner is just an emulator showing `out`, with no process, so mouse selection and paste tests are deterministic on every platform; `paneModel` also takes `Options` and returns what the emulator sends to its program.
 - **Recording fake Command** (`fixture_test.go`): `newRecordingModel(t, entries, fail...)` returns a Workspace and a `recorder` of every `Command` call (alias, Launch) and every alias its `fakeCatalog` recorded as opened. Its Command runs the test binary with no tests, which exits at once on every platform, and fails for the aliases in `fail`. Use it for tests about which Sessions start, not what they print.
 - **OpenSSH** (`internal/openssh`): tests write temporary ssh_config trees.
-- **Connection catalog** (`internal/catalog`): tests use a temporary sshctl config and ssh_config tree (`newTree`). Workspace tests replace it with `fakeCatalog` (`fixture_test.go`) through `Options.Catalog`, which every Workspace needs.
+- **Connection catalog** (`internal/catalog`): tests use a temporary sshctl config and ssh_config tree (`catalogtest.NewTree`), as can any package's tests that need the real catalog. Workspace tests replace it with `fakeCatalog` (`fixture_test.go`) through `Options.Catalog`, which every Workspace needs.
 
 A throwaway probe that needs a package's internals goes in `<name>_probe_test.go` in that package: `.gitignore` keeps it out of commits, so delete it when you are done.
 
