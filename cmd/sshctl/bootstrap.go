@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/sshctl/sshctl/internal/catalog"
+	"github.com/sshctl/sshctl/internal/launch"
 	"github.com/sshctl/sshctl/internal/openssh"
 )
 
@@ -48,6 +49,14 @@ func aliasArg(in input) (string, bool) {
 // its Host block is the user's (ADR-0002). It runs in the user's terminal,
 // so ssh can ask for the password there.
 func (a *app) bootstrap(alias string) error {
+	ctx := context.Background()
+	target, err := a.launchOne(ctx, alias, launch.Action)
+	if errors.Is(err, launch.ErrNotAConnection) {
+		return fmt.Errorf("%s is not a Host in ssh_config", alias)
+	}
+	if err != nil {
+		return err
+	}
 	snap, err := a.catalog().Snapshot()
 	if err != nil {
 		return err
@@ -56,14 +65,7 @@ func (a *app) bootstrap(alias string) error {
 	if !ok {
 		return fmt.Errorf("%s is not a Host in ssh_config", alias)
 	}
-	if e.Orphaned {
-		return fmt.Errorf("%s is missing from ssh_config", alias)
-	}
-	if err := a.checkNetwork(alias); err != nil {
-		return err
-	}
-	ctx := context.Background()
-	key := snap.SpaceIdentity(e.Space)
+	key := target.Identity
 	if key == "" {
 		if key, err = a.generateIdentity(ctx); err != nil {
 			return err
