@@ -9,24 +9,37 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/sshctl/sshctl/internal/catalog"
+	"github.com/sshctl/sshctl/internal/config"
 )
 
-// networkEntries are web and db in Group prod, which needs a Network, and
-// loose, which needs none.
-func networkEntries() []Entry {
-	return []Entry{
-		{Alias: "web", Group: "prod", Tunnels: []Tunnel{panelTunnel}},
-		{Alias: "db", Group: "prod"},
-		{Alias: "loose"},
+// networkHosts and networkConfig declare web (with the Tunnel panel) and
+// db in Group prod, which needs a Network, and loose, which needs none, with
+// no Network records.
+var networkHosts = hostBlocks("web", "db", "loose")
+
+func networkConfig() config.Config {
+	return config.Config{
+		Groups: []config.Group{{Name: "prod"}},
+		Connections: map[string]config.Connection{
+			"web": {Alias: "web", Group: "prod", Tunnels: []Tunnel{panelTunnel}},
+			"db":  {Alias: "db", Group: "prod"},
+		},
+		Experimental: allFeatures,
 	}
 }
 
-// newNetworkModel is a recording Workspace over networkEntries whose prod
+// prodNetwork returns the Network the Group prod has stored.
+func prodNetwork(t *testing.T, c *testCatalog) string {
+	t.Helper()
+	return c.config(t).Groups[0].Network
+}
+
+// newNetworkModel is a recording Workspace over networkConfig whose prod
 // Connections need the Network acme, which answers when up is true. probes
 // counts the probes run.
-func newNetworkModel(t *testing.T, up bool) (m *Model, r *recorder, probes *int) {
+func newNetworkModel(t *testing.T, up bool) (m *Model, r *catalogRecorder, probes *int) {
 	t.Helper()
-	m, r = newRecordingCatalogModel(t, &fakeCatalog{entries: networkEntries(), groups: []string{"prod"}})
+	m, r = newRecordingTestModel(t, newTestCatalog(t, networkHosts, networkConfig()))
 	n := 0
 	m.opts.Network = func(alias string) (NetworkCheck, bool) {
 		if alias == "loose" {
@@ -152,7 +165,9 @@ func TestATunnelWhoseNetworkIsDownFailsWithItsError(t *testing.T) {
 
 func TestNSetsTheGroupsNetwork(t *testing.T) {
 	m, r, _ := newNetworkModel(t, true)
-	r.networks = []catalog.Network{{Name: "acme", Probe: "dc01.acme.local:389"}, {Name: "globex", Probe: "10.0.0.1:22"}}
+	r.edit(t, func(cfg *config.Config) {
+		cfg.Networks = []catalog.Network{{Name: "acme", Probe: "dc01.acme.local:389"}, {Name: "globex", Probe: "10.0.0.1:22"}}
+	})
 	m.reload("", "")
 	m.st.SetCursor("web")
 	press(m, text("N")...)
@@ -163,8 +178,8 @@ func TestNSetsTheGroupsNetwork(t *testing.T) {
 		}
 	}
 	press(m, tea.KeyPressMsg{Code: tea.KeyRight}, tea.KeyPressMsg{Code: tea.KeyRight}, keyEnter)
-	if want := []string{"group prod acme"}; !slices.Equal(r.networkOps, want) {
-		t.Errorf("network ops = %v, want %v", r.networkOps, want)
+	if got := prodNetwork(t, r.testCatalog); got != "acme" {
+		t.Errorf("stored prod Network = %q, want acme", got)
 	}
 	if m.st.OwnNetwork("", "prod") != "acme" {
 		t.Errorf("after reload prod chooses %q, want acme", m.st.OwnNetwork("", "prod"))
@@ -183,8 +198,10 @@ func TestNRefusesWhileTheFeatureIsOffOrThereIsNoNetwork(t *testing.T) {
 	if m.mode.modal != nil || !strings.Contains(m.status, "sshctl network add") {
 		t.Errorf("with no Networks: modal %T, status %q, want how to add one", m.mode.modal, m.status)
 	}
-	r.networks = []catalog.Network{{Name: "acme", Probe: "dc01.acme.local:389"}}
-	r.off = []string{catalog.FeatureNetwork}
+	r.edit(t, func(cfg *config.Config) {
+		cfg.Networks = []catalog.Network{{Name: "acme", Probe: "dc01.acme.local:389"}}
+		cfg.Experimental.Network = false
+	})
 	m.reload("", "")
 	press(m, text("N")...)
 	if m.mode.modal != nil || !strings.Contains(m.status, "sshctl experimental enable network") {
@@ -225,8 +242,10 @@ func TestTAgainWhileProbingCancelsTheTunnelStart(t *testing.T) {
 // the probe ran, so the tab opens in its own Space without taking focus
 // or becoming the new Space's Active connection.
 func TestALateAnswerOpensTheTabInItsOwnSpace(t *testing.T) {
-	f := &fakeCatalog{entries: append(networkEntries(), Entry{Alias: "vps", Space: "vps"}), groups: []string{"prod"}, spaces: []Space{{Name: "vps"}}}
-	m, r := newRecordingCatalogModel(t, f)
+	cfg := networkConfig()
+	cfg.Spaces = []config.Space{{Name: "default", Number: 1, Default: true}, {Name: "vps", Number: 2}}
+	cfg.Connections["vps"] = config.Connection{Alias: "vps", Space: "vps"}
+	m, r := newRecordingTestModel(t, newTestCatalog(t, networkHosts+hostBlocks("vps"), cfg))
 	m.opts.Network = func(alias string) (NetworkCheck, bool) {
 		return NetworkCheck{Name: "acme", Probe: func() error { return nil }}, alias == "web"
 	}
@@ -250,7 +269,11 @@ func TestALateAnswerOpensTheTabInItsOwnSpace(t *testing.T) {
 }
 
 func TestAnOrphanedConnectionIsNotProbed(t *testing.T) {
-	m, r := newRecordingCatalogModel(t, &fakeCatalog{entries: []Entry{{Alias: "gone", Orphaned: true}}})
+	m, r := newRecordingTestModel(t, newTestCatalog(t, "", config.Config{
+		// gone has a description, as metadata with none is not stored.
+		Connections:  map[string]config.Connection{"gone": {Alias: "gone", Description: "orphaned"}},
+		Experimental: allFeatures,
+	}))
 	probed := false
 	m.opts.Network = func(string) (NetworkCheck, bool) {
 		return NetworkCheck{Name: "acme", Probe: func() error { probed = true; return nil }}, true
@@ -267,7 +290,7 @@ func TestAnOrphanedConnectionIsNotProbed(t *testing.T) {
 // even when there is no Network to choose.
 func TestNKeepsAMissingNetwork(t *testing.T) {
 	m, r, _ := newNetworkModel(t, true)
-	r.groupNetworks = map[string]string{"prod": "oldvpn"}
+	r.edit(t, func(cfg *config.Config) { cfg.Groups[0].Network = "oldvpn" })
 	m.reload("", "")
 	m.st.SetCursor("web")
 	press(m, text("N")...)
@@ -279,8 +302,8 @@ func TestNKeepsAMissingNetwork(t *testing.T) {
 		t.Errorf("prompt %q on %q, want it on oldvpn (missing)", status, in.choices[in.cursor])
 	}
 	press(m, keyEnter)
-	if len(r.networkOps) != 0 || m.mode.modal != nil {
-		t.Errorf("network ops %v, modal %T, want nothing saved and the prompt closed", r.networkOps, m.mode.modal)
+	if got := prodNetwork(t, r.testCatalog); got != "oldvpn" || m.mode.modal != nil {
+		t.Errorf("stored prod Network %q, modal %T, want oldvpn kept and the prompt closed", got, m.mode.modal)
 	}
 }
 
@@ -312,7 +335,7 @@ func TestClosingAnEndedTabWhileItsReconnectIsCheckedSaysNothing(t *testing.T) {
 
 func TestNothingIsAskedWhileTheFeatureIsOff(t *testing.T) {
 	m, r, _ := newNetworkModel(t, false)
-	r.off = []string{catalog.FeatureNetwork}
+	r.edit(t, func(cfg *config.Config) { cfg.Experimental.Network = false })
 	m.reload("", "")
 	asked := false
 	m.opts.Network = func(string) (NetworkCheck, bool) { asked = true; return NetworkCheck{}, false }
@@ -325,7 +348,7 @@ func TestNothingIsAskedWhileTheFeatureIsOff(t *testing.T) {
 
 func TestNSetsAGroupBackToInheritWithNoNetworks(t *testing.T) {
 	m, r, _ := newNetworkModel(t, true)
-	r.groupNetworks = map[string]string{"prod": "none"}
+	r.edit(t, func(cfg *config.Config) { cfg.Groups[0].Network = "none" })
 	m.reload("", "")
 	m.st.SetCursor("web")
 	press(m, text("N")...)
@@ -334,7 +357,7 @@ func TestNSetsAGroupBackToInheritWithNoNetworks(t *testing.T) {
 		t.Fatalf("modal %T, want the prompt with inherit and none", m.mode.modal)
 	}
 	press(m, tea.KeyPressMsg{Code: tea.KeyLeft}, keyEnter)
-	if want := []string{"group prod inherit"}; !slices.Equal(r.networkOps, want) {
-		t.Errorf("network ops = %v, want %v", r.networkOps, want)
+	if got := prodNetwork(t, r.testCatalog); got != "" {
+		t.Errorf("stored prod Network = %q, want it back to inherit", got)
 	}
 }
