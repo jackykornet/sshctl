@@ -271,7 +271,7 @@ Keys go to the remote session. Workspace commands start with the prefix key (`Ct
 | prefix `Tab` | Move focus between the list and the terminal |
 | prefix `s` | Scroll back through the tab's history: `↑`/`↓` a line, `PgUp`/`PgDn` a page, `Home` the top, `End` or `Esc` back to the bottom (the mouse wheel also scrolls). Any other key returns to the bottom and goes to the Session, so you can just start typing |
 | prefix `b` / `R` | Hide the list / refresh connections from ssh_config |
-| prefix `?` | Help (`↑`/`↓` and `PgUp`/`PgDn` scroll it when it does not fit; any other key closes it) |
+| prefix `?` | Help: every key, under the headings List, Tabs and Sessions, Spaces, Connections and Groups, and Workspace (`↑`/`↓` and `PgUp`/`PgDn` scroll it when it does not fit; any other key closes it) |
 | `r` / `x` (on an ended tab, or a tunnel row) | Reconnect / close the tab; restart / stop the tunnel |
 | `Ctrl+S` / `Ctrl+O` (in the add form) | Save the new connection / save it and Bootstrap it in its own tab (while Bootstrap is off, `Ctrl+O` saves nothing and the form says why) |
 

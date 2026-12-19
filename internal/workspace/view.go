@@ -695,10 +695,14 @@ func (m *Model) helpRows() int { return max(1, m.h-2) }
 
 // helpMaxTop is the furthest the help screen scrolls: the top line that
 // shows the last binding on the last row.
-func (m *Model) helpMaxTop() int { return max(0, len(bindings)-m.helpRows()) }
+func (m *Model) helpMaxTop() int {
+	_, body := m.helpLines()
+	return max(0, len(body)-m.helpRows())
+}
 
-// helpLines returns the help screen's title and a line for every binding
-// (see bindings) with its keys and help text.
+// helpLines returns the help screen's title and its body: a heading for
+// each section (see sections), followed by a line for each of its bindings
+// with its keys and help text.
 func (m *Model) helpLines() (title string, body []string) {
 	labels := make([]string, len(bindings))
 	width := 0
@@ -711,9 +715,15 @@ func (m *Model) helpLines() (title string, body []string) {
 		title += dimStyle.Render(" · ") + v
 	}
 	title += dimStyle.Render("  " + (&helpScreen{}).hints()[0].String())
-	for i, b := range bindings {
-		pad := strings.Repeat(" ", width-ansi.StringWidth(labels[i]))
-		body = append(body, "  "+labels[i]+pad+"  "+dimStyle.Render(m.helpText(b)))
+	for _, sec := range sections {
+		body = append(body, " "+boldStyle.Render(sec.title))
+		for i, b := range bindings {
+			if b.section != sec.section {
+				continue
+			}
+			pad := strings.Repeat(" ", width-ansi.StringWidth(labels[i]))
+			body = append(body, "  "+labels[i]+pad+"  "+dimStyle.Render(m.helpText(b)))
+		}
 	}
 	return title, body
 }

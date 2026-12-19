@@ -1,6 +1,6 @@
   Keys · sshctl v1.2.3  Esc close · ↑/↓/PgUp/PgDn scroll    
+ List                                                       
   ↑/↓/k/j              move the cursor                      
   Enter/Space          open or switch to a connection, or t…
-  ←/→/h/l              on a group: collapse / expand it     
-  ↓ 19 more below (↓ / PgDn)                                
+  ↓ 24 more below (↓ / PgDn)                                
  no active connection · key: id_ed25519                     
