@@ -7,12 +7,13 @@ import (
 	"sync"
 
 	"github.com/sshctl/sshctl/internal/catalog"
+	"github.com/sshctl/sshctl/internal/launch"
 	"github.com/sshctl/sshctl/internal/network"
 )
 
-// The network commands manage Networks (ADR-0014), and checkNetwork is the
-// check every way sshctl starts ssh makes first: connect, tunnel, group
-// connect, Bootstrap and Provision.
+// The network commands manage Networks (ADR-0014). connect checks a
+// Connection's Network through the Launch module (launcher); checkNetwork is
+// the check tunnel, group connect, Bootstrap and Provision still make first.
 
 // prober is how a's checks probe a Network: a.probe, or network.Probe.
 func (a *app) prober() network.Prober {
@@ -21,6 +22,9 @@ func (a *app) prober() network.Prober {
 	}
 	return network.Probe
 }
+
+// launcher is the Launch module over a's catalog and prober.
+func (a *app) launcher() *launch.Launcher { return launch.New(a.catalog(), a.prober()) }
 
 // checkNetwork returns a *network.DownError when the Network alias needs
 // does not answer, and nil when it does or none applies (always, while the
