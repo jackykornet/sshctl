@@ -506,7 +506,9 @@ func (f *fakeCatalog) ProvisionRepo(alias string) (string, error) {
 // loadErr while it is set and counts loads; the next Space operation (add,
 // add at, rename, delete, move) fails with spaceErr and the next Group
 // operation (add, rename, delete) with groupErr, each changing nothing;
-// RecordOpen records the alias in opened. Save records "old→alias" in saves
+// SetGroup fails with setGroupErr and MoveGroup with moveGroupErr while
+// they are set, changing nothing; SetCollapsed records the Groups of each
+// call in collapsed. RecordOpen records the alias in opened. Save records "old→alias" in saves
 // and fails with the next error in saveErrs, changing nothing (a nil one
 // saves); Snapshot reports include, the Include ssh_config lacks, until
 // AddInclude, which counts its calls in includes. Tests declare their
@@ -525,6 +527,29 @@ type testCatalog struct {
 	saves    []string
 	include  *IncludeError
 	includes int
+
+	setGroupErr  error
+	moveGroupErr error
+	collapsed    [][]string
+}
+
+func (c *testCatalog) SetGroup(alias, group string) error {
+	if c.setGroupErr != nil {
+		return c.setGroupErr
+	}
+	return c.Catalog.SetGroup(alias, group)
+}
+
+func (c *testCatalog) MoveGroup(space, name string, position int) error {
+	if c.moveGroupErr != nil {
+		return c.moveGroupErr
+	}
+	return c.Catalog.MoveGroup(space, name, position)
+}
+
+func (c *testCatalog) SetCollapsed(groups []string) error {
+	c.collapsed = append(c.collapsed, groups)
+	return c.Catalog.SetCollapsed(groups)
 }
 
 // newTestCatalog returns a testCatalog over an ssh_config holding hosts and
