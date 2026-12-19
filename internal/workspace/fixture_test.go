@@ -13,6 +13,8 @@ import (
 	"github.com/sshctl/sshctl/internal/catalog"
 	"github.com/sshctl/sshctl/internal/catalog/catalogtest"
 	"github.com/sshctl/sshctl/internal/config"
+	"github.com/sshctl/sshctl/internal/launch"
+	"github.com/sshctl/sshctl/internal/network"
 )
 
 type commandCall struct {
@@ -633,43 +635,141 @@ func (c *testCatalog) DeleteGroup(space, name string) error {
 	return c.Catalog.DeleteGroup(space, name)
 }
 
-// commands records every call a Workspace makes to its Options.Command seam.
-type commands struct {
-	calls []commandCall
+// launches is the fake Launch seam (Options.Launch). It refuses as the
+// Launch module does, from the Connections conns lists: an Orphaned
+// connection, a Connection with no Tunnels for a tunnel, and an alias that
+// is no Connection except for a login. The Network an alias needs is in
+// networks; Wait probes each one a Launch needs once, counting probes, and
+// refuses the aliases that need one up says is down (nil up: every one
+// answers) with a *network.DownError. Every other alias Wait records in
+// calls, with its Launch, and gives argv(alias), by default the test binary
+// with no tests, a process that exits at once on every platform; the
+// aliases in fail it refuses with "no route to host" instead.
+type launches struct {
+	conns    func() []Entry
+	argv     func(alias string) []string
+	fail     []string
+	networks map[string]network.Network
+	up       func(network.Network) bool
+	probes   int
+	calls    []commandCall
 }
 
-// started returns the aliases passed to Command, in call order.
-func (r *commands) started() []string {
+func (f *launches) Plan(aliases []string, l Launch) (LaunchPlan, error) {
+	entries := f.conns()
+	rs := make([]LaunchResult, len(aliases))
+	needs := map[int]network.Network{}
+	var nets []network.Network
+	for i, alias := range aliases {
+		rs[i].Alias = alias
+		j := slices.IndexFunc(entries, func(e Entry) bool { return e.Alias == alias })
+		switch {
+		case j < 0 && (l.Action != "" || l.Kind == LaunchTunnel):
+			rs[i].Err = &launch.Refusal{Alias: alias, Err: launch.ErrNotAConnection}
+		case j < 0:
+		case entries[j].Orphaned:
+			rs[i].Err = &launch.Refusal{Alias: alias, Err: launch.ErrOrphaned}
+		case l.Action == "" && l.Kind == LaunchTunnel && len(entries[j].Tunnels) == 0:
+			rs[i].Err = &launch.Refusal{Alias: alias, Err: launch.ErrNoTunnels}
+		default:
+			if n, ok := f.networks[alias]; ok {
+				needs[i] = n
+				if !slices.Contains(nets, n) {
+					nets = append(nets, n)
+				}
+			}
+		}
+	}
+	var names []string
+	for _, n := range nets {
+		names = append(names, n.Name)
+	}
+	return LaunchPlan{Networks: names, Wait: func() []LaunchResult {
+		down := map[string]bool{}
+		for _, n := range nets {
+			f.probes++
+			down[n.Name] = f.up != nil && !f.up(n)
+		}
+		out := slices.Clone(rs)
+		for i := range out {
+			alias := out[i].Alias
+			if n, ok := needs[i]; ok && down[n.Name] {
+				out[i].Err = &network.DownError{Alias: alias, Network: n, Err: errors.New("timeout")}
+			}
+			if out[i].Err != nil {
+				continue
+			}
+			f.calls = append(f.calls, commandCall{alias, l})
+			switch {
+			case slices.Contains(f.fail, alias):
+				out[i].Err = errors.New("no route to host")
+			case f.argv != nil:
+				out[i].Argv = f.argv(alias)
+			default:
+				out[i].Argv = []string{os.Args[0], "-test.run=^$"}
+			}
+		}
+		return out
+	}}, nil
+}
+
+// started returns the aliases Wait gave an argv or a failure, in order.
+func (f *launches) started() []string {
 	var out []string
-	for _, c := range r.calls {
+	for _, c := range f.calls {
 		out = append(out, c.alias)
 	}
 	return out
 }
 
-// command records each call and runs the test binary with no tests, a
-// process that exits at once on every platform. It fails for the aliases in
-// fail.
-func (r *commands) command(fail []string) func(alias string, l Launch) ([]string, error) {
-	return func(alias string, l Launch) ([]string, error) {
-		r.calls = append(r.calls, commandCall{alias, l})
-		if slices.Contains(fail, alias) {
-			return nil, errors.New("no route to host")
-		}
-		return []string{os.Args[0], "-test.run=^$"}, nil
+// launchArgv plans l for alias through m's Launch seam and waits, as the
+// Workspace does before it starts a process: the argv, or the refusal.
+func launchArgv(m *Model, alias string, l Launch) ([]string, error) {
+	p, err := m.opts.Launch.Plan([]string{alias}, l)
+	if err != nil {
+		return nil, err
 	}
+	r := p.Wait()[0]
+	return r.Argv, r.Err
 }
 
-// recorder records what a Workspace asks of its Options.Command seam, and
-// through its fakeCatalog which Connections were recorded as opened.
+// openTab opens a tab for alias running what the Launch seam gives for l.
+func openTab(t *testing.T, m *Model, alias string, l Launch) *Session {
+	t.Helper()
+	argv, err := launchArgv(m, alias, l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := m.sessions.open(alias, l, argv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sess
+}
+
+// reconnectTab reconnects sess with what the Launch seam gives for its
+// Launch, as m.reconnect does once the plan answers.
+func reconnectTab(m *Model, sess *Session) error {
+	var argv []string
+	if c := m.st.connectionOf(sess); c != nil {
+		var err error
+		if argv, err = launchArgv(m, c.Alias, sess.Launch); err != nil {
+			return err
+		}
+	}
+	return m.sessions.reconnect(sess, argv)
+}
+
+// recorder records what a Workspace asks of its Launch seam, and through
+// its fakeCatalog which Connections were recorded as opened.
 type recorder struct {
-	commands
+	*launches
 	*fakeCatalog
 }
 
 // catalogRecorder is a recorder over a testCatalog.
 type catalogRecorder struct {
-	commands
+	*launches
 	*testCatalog
 }
 
@@ -680,8 +780,9 @@ func endSession(m *Model, sess *Session, code int) {
 }
 
 // newRecordingModel returns an 80x12 Workspace over entries whose fake
-// Command records each call and runs the test binary with no tests, a process
-// that exits at once on every platform. Command fails for the aliases in fail.
+// Launch seam (launches) records each Launch and runs the test binary with
+// no tests, a process that exits at once on every platform. It fails for the
+// aliases in fail.
 func newRecordingModel(t *testing.T, entries []Entry, fail ...string) (*Model, *recorder) {
 	t.Helper()
 	return newRecordingCatalogModel(t, &fakeCatalog{entries: entries}, fail...)
@@ -690,21 +791,28 @@ func newRecordingModel(t *testing.T, entries []Entry, fail ...string) (*Model, *
 // newRecordingCatalogModel is newRecordingModel over the catalog f.
 func newRecordingCatalogModel(t *testing.T, f *fakeCatalog, fail ...string) (*Model, *recorder) {
 	t.Helper()
-	r := &recorder{fakeCatalog: f}
-	return newCommandModel(t, r.fakeCatalog, r.command(fail)), r
+	r := &recorder{launches: &launches{conns: func() []Entry { return f.entries }, fail: fail}, fakeCatalog: f}
+	return newLaunchModel(t, f, r.launches), r
 }
 
 // newRecordingTestModel is newRecordingModel over the testCatalog c.
 func newRecordingTestModel(t *testing.T, c *testCatalog, fail ...string) (*Model, *catalogRecorder) {
 	t.Helper()
-	r := &catalogRecorder{testCatalog: c}
-	return newCommandModel(t, c, r.command(fail)), r
+	entries := func() []Entry {
+		snap, err := c.Catalog.Snapshot() // not counted as a load
+		if err != nil {
+			t.Fatal(err)
+		}
+		return snap.Entries
+	}
+	r := &catalogRecorder{launches: &launches{conns: entries, fail: fail}, testCatalog: c}
+	return newLaunchModel(t, c, r.launches), r
 }
 
-// newCommandModel returns an 80x12 Workspace over c whose Command is command.
-func newCommandModel(t *testing.T, c Catalog, command func(string, Launch) ([]string, error)) *Model {
+// newLaunchModel returns an 80x12 Workspace over c whose Launch seam is l.
+func newLaunchModel(t *testing.T, c Catalog, l Launcher) *Model {
 	t.Helper()
-	m, err := New(Options{Catalog: c, Command: command})
+	m, err := New(Options{Catalog: c, Launch: l})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,25 +1,13 @@
 package workspace
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-	"github.com/sshctl/sshctl/internal/catalog"
 	"github.com/sshctl/sshctl/internal/network"
 )
-
-// NetworkCheck is the probe of the Network (ADR-0014) a Connection needs.
-type NetworkCheck struct {
-	// Name is the Network's name, for the status line while it is probed.
-	Name string
-	// Probe blocks for up to network.Timeout. It returns nil when the
-	// Network answers, and otherwise the error to show, such as "web01
-	// needs network acme: dc01.acme.local:389 does not answer".
-	Probe func() error
-}
 
 // checkKind is what waits for a Network's probe.
 type checkKind int
@@ -41,66 +29,38 @@ type checkKey struct {
 	sess   *Session
 }
 
-// networkCheckedMsg is a Network's probe answering: err is nil when it
-// answered. then carries on with what waited for the answer.
+// check is a probe in flight: its id, and the Networks it probes, for the
+// status line.
+type check struct {
+	id       int
+	networks string
+}
+
+// networkCheckedMsg is a Launch's Networks answering, with each alias's
+// result. then carries on with what waited for the answer.
 type networkCheckedMsg struct {
 	key checkKey
 	// id is the probe's, so an answer to a cancelled probe is dropped.
-	id   int
-	err  error
-	then func(m *Model, err error) tea.Cmd
+	id      int
+	results []LaunchResult
+	then    func(m *Model, rs []LaunchResult) tea.Cmd
 	// statusID is the status that said what was checked; the answer
 	// clears it if nothing replaced it since.
 	statusID int
 }
 
-// whenReachable runs then once the Network alias needs has answered, with
-// the probe's error, or nil. With no Network to check (Options.Network is
-// nil or reports none, or the Connection is Orphaned, which then reports
-// itself) then runs at once, so opening a Connection that needs no Network
-// stays immediate; so does every open while the Experimental feature is off
-// as of the last Snapshot. Otherwise the probe runs off the Bubble Tea loop
-// and the status line says what it checks meanwhile. While a probe for key
-// is in flight, another is not started: the status line says it is still
-// checking, so pressing Enter twice opens one tab.
-func (m *Model) whenReachable(key checkKey, alias string, then func(m *Model, err error) tea.Cmd) tea.Cmd {
-	// The feature as of the last Snapshot, so with it off no key press
-	// reads the config from disk.
-	if m.opts.Network == nil || !m.st.Snapshot().Experimental.On(catalog.FeatureNetwork) {
-		return then(m, nil)
-	}
-	if c := m.st.Get(alias); c != nil && c.Orphaned {
-		return then(m, nil)
-	}
-	check, ok := m.opts.Network(alias)
-	if !ok {
-		return then(m, nil)
-	}
-	if _, busy := m.checks[key]; busy {
-		return m.setStatus(fmt.Sprintf("%s: still checking network %s…", alias, check.Name), false)
-	}
-	m.checkSeq++
-	id := m.checkSeq
-	m.checks[key] = id
-	// The answer replaces the status; it needs no timeout of its own.
-	m.setStatus(fmt.Sprintf("%s: checking network %s…", alias, check.Name), false)
-	statusID := m.statusID
-	return func() tea.Msg {
-		return networkCheckedMsg{key: key, id: id, err: check.Probe(), then: then, statusID: statusID}
-	}
-}
-
 // networkChecked clears the status that said what was checked, and carries
-// on with what waited for the answer, unless the probe was cancelled.
+// on with what waited for the answer, unless the probe was cancelled or
+// superseded.
 func (m *Model) networkChecked(msg networkCheckedMsg) tea.Cmd {
-	if m.checks[msg.key] != msg.id {
+	if c, ok := m.checks[msg.key]; !ok || c.id != msg.id {
 		return nil
 	}
 	delete(m.checks, msg.key)
 	if m.statusID == msg.statusID {
 		m.status = ""
 	}
-	return msg.then(m, msg.err)
+	return msg.then(m, msg.results)
 }
 
 // cancelCheck drops the probe in flight for key, if there is one, so its
@@ -111,17 +71,6 @@ func (m *Model) cancelCheck(key checkKey) bool {
 	}
 	delete(m.checks, key)
 	return true
-}
-
-// orRefuse returns then, run only when the probe answered: a probe's error
-// goes to the status line instead.
-func orRefuse(then func(m *Model) tea.Cmd) func(m *Model, err error) tea.Cmd {
-	return func(m *Model, err error) tea.Cmd {
-		if err != nil {
-			return m.setStatus(err.Error(), true)
-		}
-		return then(m)
-	}
 }
 
 // networkKey opens the Network prompt for what C would color (colorTarget):

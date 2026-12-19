@@ -10,8 +10,7 @@ import (
 
 	"github.com/charmbracelet/x/term"
 	"github.com/sshctl/sshctl/internal/catalog"
-	"github.com/sshctl/sshctl/internal/config"
-	"github.com/sshctl/sshctl/internal/network"
+	"github.com/sshctl/sshctl/internal/launch"
 	"github.com/sshctl/sshctl/internal/openssh"
 	"github.com/sshctl/sshctl/internal/platform"
 	"github.com/sshctl/sshctl/internal/workspace"
@@ -33,11 +32,11 @@ func (a *app) runWorkspace() error {
 }
 
 // workspaceOptions wires the Workspace to the config, the Connection
-// catalog, ssh and, unless workspace.updateCheck is false, the Update check.
+// catalog, the Launch module and, unless workspace.updateCheck is false, the Update check.
 func (a *app) workspaceOptions() workspace.Options {
 	opts := workspace.Options{
 		Catalog:         catalog.New(a.cfgPath, a.legacy, a.ssh),
-		Command:         a.sessionCommand,
+		Launch:          workspaceLauncher{a},
 		PrefixKey:       a.cfg.Workspace.PrefixKey,
 		ListWidth:       a.cfg.ListWidth,
 		ScrollbackLines: a.cfg.Workspace.ScrollbackLines,
@@ -46,7 +45,6 @@ func (a *app) workspaceOptions() workspace.Options {
 		Resolve:         resolveEndpoint,
 		CommandNames:    commandNames,
 		Version:         buildVersion(),
-		Network:         a.workspaceNetwork,
 	}
 	if a.cfg.Workspace.ChecksForUpdates() {
 		opts.Latest = func() (string, error) {
@@ -55,21 +53,6 @@ func (a *app) workspaceOptions() workspace.Options {
 		}
 	}
 	return opts
-}
-
-// workspaceNetwork is the check of the Network alias needs as the config
-// holds it now (none while the Experimental feature is off), for a tab or
-// tunnel the Workspace is about to start. A config that cannot be read
-// checks nothing: starting the tab reads it again and reports the error.
-func (a *app) workspaceNetwork(alias string) (workspace.NetworkCheck, bool) {
-	n, ok, err := a.catalog().NetworkFor(alias)
-	if err != nil || !ok {
-		return workspace.NetworkCheck{}, false
-	}
-	probe := a.prober()
-	return workspace.NetworkCheck{Name: n.Name, Probe: func() error {
-		return network.Check(context.Background(), probe, alias, n)
-	}}, true
 }
 
 // resolveTimeout bounds the "ssh -G" behind the Workspace pane's header.
@@ -84,31 +67,54 @@ func resolveEndpoint(alias string) (openssh.Endpoint, error) {
 	return openssh.Resolve(ctx, openssh.RunQuiet, alias)
 }
 
-// sessionCommand builds the command line for a new tab. An Action runs this
-// sshctl binary's own command for alias ("sshctl bootstrap -- <alias>"), which
-// reads the config itself. Otherwise it builds ssh using alias's Selected
-// identity (its Space's own, or else the global one) as it is now, so a
-// change made with "sshctl key use" applies to the next tab. LaunchTunnel runs alias's Tunnels as the
-// config holds them now, with BatchMode, since it has no terminal to prompt in.
-func (a *app) sessionCommand(alias string, l workspace.Launch) ([]string, error) {
-	if l.Action != "" {
+// workspaceLauncher adapts the Launch module to the Workspace's Launch
+// seam. It plans each Launch from the config as it is then, so a change made
+// with "sshctl key use" applies to the next tab. An Action runs this sshctl
+// binary's own command for the alias ("sshctl bootstrap -- <alias>"), which
+// plans its own Launch again; a tunnel runs the Connection's Tunnels with
+// BatchMode, since it has no terminal to prompt in.
+type workspaceLauncher struct{ a *app }
+
+func (w workspaceLauncher) Plan(aliases []string, l workspace.Launch) (workspace.LaunchPlan, error) {
+	kind := launch.Login
+	switch {
+	case l.Action != "":
+		kind = launch.Action
+	case l.Kind == workspace.LaunchTunnel:
+		kind = launch.Tunnels
+	}
+	p, err := w.a.launcher().Plan(aliases, kind)
+	if err != nil {
+		return workspace.LaunchPlan{}, err
+	}
+	var names []string
+	for _, n := range p.Networks {
+		names = append(names, n.Name)
+	}
+	return workspace.LaunchPlan{Networks: names, Wait: func() []workspace.LaunchResult {
+		rs := p.Wait(context.Background())
+		out := make([]workspace.LaunchResult, len(rs))
+		for i, r := range rs {
+			out[i] = workspace.LaunchResult{Alias: r.Target.Alias, Err: r.Err}
+			if r.Err == nil {
+				out[i].Argv, out[i].Err = workspaceArgv(r.Target, l)
+			}
+		}
+		return out
+	}}, nil
+}
+
+// workspaceArgv is the command line that runs l for t.
+func workspaceArgv(t launch.Target, l workspace.Launch) ([]string, error) {
+	switch {
+	case l.Action != "":
 		self, err := os.Executable()
 		if err != nil {
 			return nil, err
 		}
-		return []string{self, string(l.Action), "--", alias}, nil
+		return []string{self, string(l.Action), "--", t.Alias}, nil
+	case l.Kind == workspace.LaunchTunnel:
+		return t.TunnelArgs(true), nil
 	}
-	cfg, err := config.Load(a.cfgPath, a.legacy)
-	if err != nil {
-		return nil, err
-	}
-	a.cfg = cfg
-	conn := cfg.Connections[alias]
-	if l.Kind == workspace.LaunchTunnel {
-		if len(conn.Tunnels) == 0 {
-			return nil, fmt.Errorf("%s has no Tunnels", alias)
-		}
-		return openssh.TunnelArgs(alias, cfg.IdentityFor(conn.Space), conn.Tunnels, true), nil
-	}
-	return openssh.ConnectArgs(alias, cfg.IdentityFor(conn.Space)), nil
+	return t.LoginArgs(), nil
 }

@@ -3,7 +3,6 @@
 package workspace
 
 import (
-	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -139,9 +138,6 @@ func (c *Connection) CurrentSession() *Session {
 	}
 	return c.Sessions[c.Current]
 }
-
-// ErrOrphaned is returned when opening a Connection whose Host alias is gone.
-var ErrOrphaned = errors.New("missing from ssh_config")
 
 // Row is one line of the connection list: a group header or a Connection.
 type Row struct {
@@ -898,9 +894,6 @@ func (s *State) checkOpen(alias string) error {
 	c := s.conns[alias]
 	if c == nil {
 		return fmt.Errorf("unknown connection %q", alias)
-	}
-	if c.Orphaned {
-		return fmt.Errorf("%s: %w", alias, ErrOrphaned)
 	}
 	return nil
 }

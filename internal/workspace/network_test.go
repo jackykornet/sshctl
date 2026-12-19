@@ -1,7 +1,6 @@
 package workspace
 
 import (
-	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -10,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/sshctl/sshctl/internal/catalog"
 	"github.com/sshctl/sshctl/internal/config"
+	"github.com/sshctl/sshctl/internal/network"
 )
 
 // networkHosts and networkConfig declare web (with the Tunnel panel) and
@@ -34,26 +34,18 @@ func prodNetwork(t *testing.T, c *testCatalog) string {
 	return c.config(t).Groups[0].Network
 }
 
+// acme is the Network the tests' Connections need.
+var acme = network.Network{Name: "acme", Probe: "dc01.acme.local:389"}
+
 // newNetworkModel is a recording Workspace over networkConfig whose prod
 // Connections need the Network acme, which answers when up is true. probes
 // counts the probes run.
 func newNetworkModel(t *testing.T, up bool) (m *Model, r *catalogRecorder, probes *int) {
 	t.Helper()
 	m, r = newRecordingTestModel(t, newTestCatalog(t, networkHosts, networkConfig()))
-	n := 0
-	m.opts.Network = func(alias string) (NetworkCheck, bool) {
-		if alias == "loose" {
-			return NetworkCheck{}, false
-		}
-		return NetworkCheck{Name: "acme", Probe: func() error {
-			n++
-			if up {
-				return nil
-			}
-			return errors.New(alias + " needs network acme: dc01.acme.local:389 does not answer")
-		}}, true
-	}
-	return m, r, &n
+	r.networks = map[string]network.Network{"web": acme, "db": acme}
+	r.up = func(network.Network) bool { return up }
+	return m, r, &r.probes
 }
 
 // awaitNetwork runs cmd, and every command it batches, until one answers
@@ -227,14 +219,14 @@ func TestEnterTwiceWhileProbingOpensOneTab(t *testing.T) {
 }
 
 func TestTAgainWhileProbingCancelsTheTunnelStart(t *testing.T) {
-	m, r, _ := newNetworkModel(t, true)
+	m, _, _ := newNetworkModel(t, true)
 	start := m.toggleTunnel("web")
 	if cmd := m.toggleTunnel("web"); !strings.Contains(m.status, "tunnel start cancelled") {
 		t.Fatalf("status = %q (cmd %v), want the start cancelled", m.status, cmd != nil)
 	}
 	awaitNetwork(t, m, start)
-	if len(r.calls) != 0 || m.tunnels.get("web") != nil {
-		t.Errorf("started %v, tunnel %+v, want nothing once cancelled", r.started(), m.tunnels.get("web"))
+	if m.tunnels.get("web") != nil {
+		t.Errorf("tunnel %+v, want nothing once cancelled", m.tunnels.get("web"))
 	}
 }
 
@@ -246,9 +238,7 @@ func TestALateAnswerOpensTheTabInItsOwnSpace(t *testing.T) {
 	cfg.Spaces = []config.Space{{Name: "default", Number: 1, Default: true}, {Name: "vps", Number: 2}}
 	cfg.Connections["vps"] = config.Connection{Alias: "vps", Space: "vps"}
 	m, r := newRecordingTestModel(t, newTestCatalog(t, networkHosts+hostBlocks("vps"), cfg))
-	m.opts.Network = func(alias string) (NetworkCheck, bool) {
-		return NetworkCheck{Name: "acme", Probe: func() error { return nil }}, alias == "web"
-	}
+	r.networks = map[string]network.Network{"web": acme}
 	m.st.SetCursor("web")
 	cmd := press(m, keyEnter)
 	press(m, text("2")...)
@@ -274,13 +264,10 @@ func TestAnOrphanedConnectionIsNotProbed(t *testing.T) {
 		Connections:  map[string]config.Connection{"gone": {Alias: "gone", Description: "orphaned"}},
 		Experimental: allFeatures,
 	}))
-	probed := false
-	m.opts.Network = func(string) (NetworkCheck, bool) {
-		return NetworkCheck{Name: "acme", Probe: func() error { probed = true; return nil }}, true
-	}
+	r.networks = map[string]network.Network{"gone": acme}
 	m.st.SetCursor("gone")
 	press(m, keyEnter)
-	if probed || len(r.calls) != 0 || !strings.Contains(m.status, "missing from ssh_config") {
+	if probed := r.probes > 0; probed || len(r.calls) != 0 || !strings.Contains(m.status, "missing from ssh_config") {
 		t.Errorf("probed %v, started %v, status %q, want no probe and the Orphaned message", probed, r.started(), m.status)
 	}
 }
@@ -321,28 +308,15 @@ func TestADifferentRequestWhileProbingGetsItsOwnProbe(t *testing.T) {
 }
 
 func TestClosingAnEndedTabWhileItsReconnectIsCheckedSaysNothing(t *testing.T) {
-	m, r, _ := newNetworkModel(t, true)
+	m, _, _ := newNetworkModel(t, true)
 	m.st.SetCursor("web")
 	awaitNetwork(t, m, press(m, keyEnter))
 	m.st.Active().CurrentSession().Ended = true
 	cmd := m.reconnect()
 	m.sessions.closeCurrent()
 	awaitNetwork(t, m, cmd)
-	if m.statusErr || len(r.calls) != 1 {
-		t.Errorf("status %q (error %v), calls %v, want nothing after the tab was closed", m.status, m.statusErr, r.started())
-	}
-}
-
-func TestNothingIsAskedWhileTheFeatureIsOff(t *testing.T) {
-	m, r, _ := newNetworkModel(t, false)
-	r.edit(t, func(cfg *config.Config) { cfg.Experimental.Network = false })
-	m.reload("", "")
-	asked := false
-	m.opts.Network = func(string) (NetworkCheck, bool) { asked = true; return NetworkCheck{}, false }
-	m.st.SetCursor("web")
-	press(m, keyEnter)
-	if asked || !slices.Equal(r.started(), []string{"web"}) {
-		t.Errorf("asked %v, started %v, want web opened without asking", asked, r.started())
+	if m.statusErr || m.st.Get("web").Open() {
+		t.Errorf("status %q (error %v), web open %v, want nothing after the tab was closed", m.status, m.statusErr, m.st.Get("web").Open())
 	}
 }
 

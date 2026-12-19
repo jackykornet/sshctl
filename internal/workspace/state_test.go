@@ -214,13 +214,6 @@ func TestEndedSessionKeepsConnectionOpen(t *testing.T) {
 	}
 }
 
-func TestOrphanedConnectionCannotOpen(t *testing.T) {
-	s := sample()
-	if _, err := s.OpenSession("old-box"); !errors.Is(err, ErrOrphaned) {
-		t.Fatalf("err = %v, want ErrOrphaned", err)
-	}
-}
-
 func TestFilterKeepsOpenConnectionsVisible(t *testing.T) {
 	s := sample()
 	mustOpen(t, s, "db-main")

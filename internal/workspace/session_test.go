@@ -33,10 +33,8 @@ func newSessionModel(t *testing.T, s script) (*Model, *[]string) {
 	}
 	f := &fakeCatalog{entries: []Entry{{Alias: "alpha"}, {Alias: "beta"}}}
 	m, err := New(Options{
-		Catalog: f,
-		Command: func(alias string, _ Launch) ([]string, error) {
-			return s.argv(alias), nil
-		},
+		Catalog:         f,
+		Launch:          &launches{conns: func() []Entry { return f.entries }, argv: s.argv},
 		ScrollbackLines: 100,
 	})
 	if err != nil {
