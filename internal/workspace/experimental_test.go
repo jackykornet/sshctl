@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -101,5 +102,51 @@ func TestReloadPicksUpAFeatureTurnedOn(t *testing.T) {
 	press(m, keyPrefix, text("i")[0])
 	if want := (commandCall{"alpha", bootstrapLaunch}); len(r.calls) != 1 || r.calls[0] != want {
 		t.Fatalf("Command calls = %v, want [%v]", r.calls, want)
+	}
+}
+
+// TestBindingsRefuseWhileTheirFeatureIsOff presses every key that declares
+// an Experimental feature, in each context it is bound in, with that
+// feature off: dispatch refuses with Experimental.Check's message and runs
+// nothing, so no handler has to check the feature itself.
+func TestBindingsRefuseWhileTheirFeatureIsOff(t *testing.T) {
+	pressed := 0
+	for _, b := range bindings {
+		for ctx, bound := range b.keys {
+			for _, bk := range bound {
+				for _, feature := range bk.features {
+					pressed++
+					name := fmt.Sprintf("%s/%d/%s", bk.key, ctx, feature)
+					m, r := offModel(t, []Entry{{Alias: "alpha"}, {Alias: "beta", Group: "g"}}, feature)
+					m.st.SetCursor("beta")
+					spaces, groupOps := len(r.spaceOps), len(r.groupOps)
+					key := text(bk.key)
+					if len(key) != 1 {
+						t.Fatalf("%s: extend this test to press %q", name, bk.key)
+					}
+					switch keyContext(ctx) {
+					case inPrefix:
+						press(m, keyPrefix, key[0])
+					case inList:
+						m.focus = focusList
+						press(m, key[0])
+					default:
+						t.Fatalf("%s: extend this test to press keys in context %d", name, ctx)
+					}
+					var snap catalog.Experimental
+					_ = snap.Set(feature, false)
+					want := snap.Check(feature).Error()
+					if m.status != want || !m.statusErr {
+						t.Errorf("%s: status = %q (err %v), want %q", name, m.status, m.statusErr, want)
+					}
+					if len(r.calls) != 0 || m.st.Active() != nil || m.mode.modal != nil || len(r.spaceOps) != spaces || len(r.groupOps) != groupOps {
+						t.Errorf("%s: calls %v active %+v modal %T, want nothing run", name, r.calls, m.st.Active(), m.mode.modal)
+					}
+				}
+			}
+		}
+	}
+	if pressed == 0 {
+		t.Fatal("no key declares an Experimental feature")
 	}
 }

@@ -125,12 +125,9 @@ func orRefuse(then func(m *Model) tea.Cmd) func(m *Model, err error) tea.Cmd {
 }
 
 // networkKey opens the Network prompt for what C would color (colorTarget):
-// a Group, or a Space for an ungrouped Connection. It refuses while the
-// Experimental feature is off, and while there is no Network to choose.
+// a Group, or a Space for an ungrouped Connection. It refuses while there
+// is no Network to choose.
 func networkKey(m *Model, _ tea.KeyPressMsg) tea.Cmd {
-	if err := m.st.Snapshot().Experimental.Check(catalog.FeatureNetwork); err != nil {
-		return m.setStatus(err.Error(), true)
-	}
 	space, group := m.colorTarget()
 	name := group
 	if group == "" {
