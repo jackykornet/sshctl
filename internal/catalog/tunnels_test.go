@@ -1,10 +1,13 @@
-package catalog
+package catalog_test
 
 import (
 	"errors"
 	"slices"
 	"testing"
 
+	. "github.com/sshctl/sshctl/internal/catalog"
+	"github.com/sshctl/sshctl/internal/catalog/catalogtest"
+	"github.com/sshctl/sshctl/internal/config"
 	"github.com/sshctl/sshctl/internal/tunnel"
 )
 
@@ -13,9 +16,9 @@ var (
 	db    = Tunnel{LocalPort: 5433, RemoteHost: "10.0.0.5", RemotePort: 5432}
 )
 
-func (tr *tree) tunnels(t *testing.T, alias string) []Tunnel {
+func tunnels(t *testing.T, tr *catalogtest.Tree, alias string) []Tunnel {
 	t.Helper()
-	got, err := tr.cat.Tunnels(alias)
+	got, err := tr.Catalog.Tunnels(alias)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,16 +26,16 @@ func (tr *tree) tunnels(t *testing.T, alias string) []Tunnel {
 }
 
 func TestAddTunnelListsThemInOrderAndInTheSnapshot(t *testing.T) {
-	tr := newTree(t, false, "Host web\n  HostName 10.0.0.1\n")
+	tr := catalogtest.NewTreeWithoutInclude(t, "Host web\n  HostName 10.0.0.1\n", config.Config{})
 	for _, tun := range []Tunnel{panel, db} {
-		if err := tr.cat.AddTunnel("web", tun); err != nil {
+		if err := tr.Catalog.AddTunnel("web", tun); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if got := tr.tunnels(t, "web"); !slices.Equal(got, []Tunnel{panel, db}) {
+	if got := tunnels(t, tr, "web"); !slices.Equal(got, []Tunnel{panel, db}) {
 		t.Errorf("Tunnels = %+v", got)
 	}
-	snap, err := tr.cat.Snapshot()
+	snap, err := tr.Catalog.Snapshot()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,66 +45,66 @@ func TestAddTunnelListsThemInOrderAndInTheSnapshot(t *testing.T) {
 }
 
 func TestAddTunnelRefusesDuplicatesAndUnknownConnections(t *testing.T) {
-	tr := newTree(t, false, "Host web\n")
-	if err := tr.cat.AddTunnel("web", panel); err != nil {
+	tr := catalogtest.NewTreeWithoutInclude(t, "Host web\n", config.Config{})
+	if err := tr.Catalog.AddTunnel("web", panel); err != nil {
 		t.Fatal(err)
 	}
 	samePort := db
 	samePort.LocalPort = panel.LocalPort
-	if err := tr.cat.AddTunnel("web", samePort); !errors.Is(err, tunnel.ErrDuplicate) {
+	if err := tr.Catalog.AddTunnel("web", samePort); !errors.Is(err, tunnel.ErrDuplicate) {
 		t.Errorf("same local port: err = %v, want tunnel.ErrDuplicate", err)
 	}
-	if err := tr.cat.AddTunnel("nope", db); !errors.Is(err, ErrUnknownConnection) {
+	if err := tr.Catalog.AddTunnel("nope", db); !errors.Is(err, ErrUnknownConnection) {
 		t.Errorf("unknown alias: err = %v, want ErrUnknownConnection", err)
 	}
-	if got := tr.tunnels(t, "web"); !slices.Equal(got, []Tunnel{panel}) {
+	if got := tunnels(t, tr, "web"); !slices.Equal(got, []Tunnel{panel}) {
 		t.Errorf("Tunnels = %+v, want only panel", got)
 	}
 }
 
 func TestRemoveTunnelByNameOrPortAndDropsEmptyMetadata(t *testing.T) {
-	tr := newTree(t, false, "Host web\n")
+	tr := catalogtest.NewTreeWithoutInclude(t, "Host web\n", config.Config{})
 	for _, tun := range []Tunnel{panel, db} {
-		if err := tr.cat.AddTunnel("web", tun); err != nil {
+		if err := tr.Catalog.AddTunnel("web", tun); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if got, err := tr.cat.RemoveTunnel("web", "panel"); err != nil || got != panel {
+	if got, err := tr.Catalog.RemoveTunnel("web", "panel"); err != nil || got != panel {
 		t.Fatalf("RemoveTunnel(panel) = %+v, %v", got, err)
 	}
-	if _, err := tr.cat.RemoveTunnel("web", "panel"); !errors.Is(err, tunnel.ErrNoTunnel) {
+	if _, err := tr.Catalog.RemoveTunnel("web", "panel"); !errors.Is(err, tunnel.ErrNoTunnel) {
 		t.Errorf("removing again: err = %v, want tunnel.ErrNoTunnel", err)
 	}
-	if got, err := tr.cat.RemoveTunnel("web", "5433"); err != nil || got != db {
+	if got, err := tr.Catalog.RemoveTunnel("web", "5433"); err != nil || got != db {
 		t.Fatalf("RemoveTunnel(5433) = %+v, %v", got, err)
 	}
-	if _, ok := tr.config(t).Connections["web"]; ok {
+	if _, ok := tr.Config(t).Connections["web"]; ok {
 		t.Error("web has no metadata left and should have no record")
 	}
 }
 
 func TestRenameCarriesTunnelsAndAnOrphanKeepsThem(t *testing.T) {
-	tr := newTree(t, true, "")
-	if err := tr.cat.Save("", Spec{Alias: "api", Managed: true, Host: Host{HostName: "h"}}); err != nil {
+	tr := catalogtest.NewTree(t, "", config.Config{})
+	if err := tr.Catalog.Save("", Spec{Alias: "api", Managed: true, Host: Host{HostName: "h"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := tr.cat.AddTunnel("api", panel); err != nil {
+	if err := tr.Catalog.AddTunnel("api", panel); err != nil {
 		t.Fatal(err)
 	}
-	if err := tr.cat.Save("api", Spec{Alias: "api2", Description: "API", Managed: true, Host: Host{HostName: "h"}, Tunnels: []Tunnel{panel}}); err != nil {
+	if err := tr.Catalog.Save("api", Spec{Alias: "api2", Description: "API", Managed: true, Host: Host{HostName: "h"}, Tunnels: []Tunnel{panel}}); err != nil {
 		t.Fatal(err)
 	}
-	if got := tr.tunnels(t, "api2"); !slices.Equal(got, []Tunnel{panel}) {
+	if got := tunnels(t, tr, "api2"); !slices.Equal(got, []Tunnel{panel}) {
 		t.Errorf("api2 Tunnels = %+v, want panel carried over", got)
 	}
-	if _, err := tr.cat.Tunnels("api"); !errors.Is(err, ErrUnknownConnection) {
+	if _, err := tr.Catalog.Tunnels("api"); !errors.Is(err, ErrUnknownConnection) {
 		t.Errorf("api after the rename: err = %v, want ErrUnknownConnection", err)
 	}
 	// Losing its Host block leaves an Orphaned connection with its Tunnels.
-	if err := tr.ssh.DeleteHost("api2"); err != nil {
+	if err := tr.SSH.DeleteHost("api2"); err != nil {
 		t.Fatal(err)
 	}
-	snap, err := tr.cat.Snapshot()
+	snap, err := tr.Catalog.Snapshot()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,11 +114,11 @@ func TestRenameCarriesTunnelsAndAnOrphanKeepsThem(t *testing.T) {
 }
 
 func TestTunnelsRefusesAnUnknownConnection(t *testing.T) {
-	tr := newTree(t, false, "Host web\n")
-	if got, err := tr.cat.Tunnels("web"); err != nil || len(got) != 0 {
+	tr := catalogtest.NewTreeWithoutInclude(t, "Host web\n", config.Config{})
+	if got, err := tr.Catalog.Tunnels("web"); err != nil || len(got) != 0 {
 		t.Errorf("Tunnels(web) = %v, %v; want none", got, err)
 	}
-	if _, err := tr.cat.Tunnels("nope"); !errors.Is(err, ErrUnknownConnection) {
+	if _, err := tr.Catalog.Tunnels("nope"); !errors.Is(err, ErrUnknownConnection) {
 		t.Errorf("Tunnels(nope) err = %v, want ErrUnknownConnection", err)
 	}
 }
@@ -123,21 +126,21 @@ func TestTunnelsRefusesAnUnknownConnection(t *testing.T) {
 // Delete removes Tunnels with the rest of the metadata, also for a
 // Connection whose only metadata is Tunnels.
 func TestDeleteDeletesTunnels(t *testing.T) {
-	tr := newTree(t, false, "Host web\n")
-	if err := tr.cat.AddTunnel("web", panel); err != nil {
+	tr := catalogtest.NewTreeWithoutInclude(t, "Host web\n", config.Config{})
+	if err := tr.Catalog.AddTunnel("web", panel); err != nil {
 		t.Fatal(err)
 	}
-	if err := tr.cat.Delete("web"); err != nil {
+	if err := tr.Catalog.Delete("web"); err != nil {
 		t.Fatalf("Delete(web) with only a Tunnel: %v", err)
 	}
-	if m, ok := tr.config(t).Connections["web"]; ok {
+	if m, ok := tr.Config(t).Connections["web"]; ok {
 		t.Errorf("web = %+v, want no metadata", m)
 	}
 }
 
 func TestRemoveTunnelRefusesAnUnknownConnection(t *testing.T) {
-	tr := newTree(t, false, "Host web\n")
-	if _, err := tr.cat.RemoveTunnel("nope", "panel"); !errors.Is(err, ErrUnknownConnection) {
+	tr := catalogtest.NewTreeWithoutInclude(t, "Host web\n", config.Config{})
+	if _, err := tr.Catalog.RemoveTunnel("nope", "panel"); !errors.Is(err, ErrUnknownConnection) {
 		t.Errorf("RemoveTunnel(nope) err = %v, want ErrUnknownConnection", err)
 	}
 }
@@ -145,36 +148,36 @@ func TestRemoveTunnelRefusesAnUnknownConnection(t *testing.T) {
 // Save replaces the Connection's Tunnels with the Spec's, in the same write
 // as the rest of its metadata.
 func TestSaveReplacesTunnels(t *testing.T) {
-	tr := newTree(t, true, "Host mine\n")
-	if err := tr.cat.AddTunnel("mine", panel); err != nil {
+	tr := catalogtest.NewTree(t, "Host mine\n", config.Config{})
+	if err := tr.Catalog.AddTunnel("mine", panel); err != nil {
 		t.Fatal(err)
 	}
-	if err := tr.cat.Save("mine", Spec{Alias: "mine", Description: "laptop", Tunnels: []Tunnel{db}}); err != nil {
+	if err := tr.Catalog.Save("mine", Spec{Alias: "mine", Description: "laptop", Tunnels: []Tunnel{db}}); err != nil {
 		t.Fatal(err)
 	}
-	if got := tr.tunnels(t, "mine"); !slices.Equal(got, []Tunnel{db}) {
+	if got := tunnels(t, tr, "mine"); !slices.Equal(got, []Tunnel{db}) {
 		t.Errorf("Tunnels = %+v, want only db", got)
 	}
-	if err := tr.cat.Save("mine", Spec{Alias: "mine", Description: "laptop"}); err != nil {
+	if err := tr.Catalog.Save("mine", Spec{Alias: "mine", Description: "laptop"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := tr.tunnels(t, "mine"); len(got) != 0 {
+	if got := tunnels(t, tr, "mine"); len(got) != 0 {
 		t.Errorf("Tunnels = %+v, want none", got)
 	}
 }
 
 func TestSaveRefusesBadTunnelsAndChangesNothing(t *testing.T) {
-	tr := newTree(t, true, "")
+	tr := catalogtest.NewTree(t, "", config.Config{})
 	dup := panel
 	dup.Name = "other"
-	err := tr.cat.Save("", Spec{Alias: "api", Managed: true, Host: Host{HostName: "h"}, Tunnels: []Tunnel{panel, dup}})
+	err := tr.Catalog.Save("", Spec{Alias: "api", Managed: true, Host: Host{HostName: "h"}, Tunnels: []Tunnel{panel, dup}})
 	if !errors.Is(err, tunnel.ErrDuplicate) {
 		t.Fatalf("err = %v, want tunnel.ErrDuplicate", err)
 	}
-	if len(tr.hosts(t)) != 0 {
+	if len(tr.ManagedHosts(t)) != 0 {
 		t.Error("no Host block should be written")
 	}
-	if _, ok := tr.config(t).Connections["api"]; ok {
+	if _, ok := tr.Config(t).Connections["api"]; ok {
 		t.Error("no metadata should be saved")
 	}
 }
