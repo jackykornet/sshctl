@@ -13,7 +13,7 @@ import (
 // needInclude is the error the catalog returns before ssh_config Includes sshctl's file.
 var needInclude = &IncludeError{Line: "Include sshctl_config", Config: "~/.ssh/config"}
 
-func newStoreModel(t *testing.T, f *fakeCatalog) *Model {
+func newStoreModel(t *testing.T, f Catalog) *Model {
 	t.Helper()
 	m, err := New(Options{Catalog: f})
 	if err != nil {

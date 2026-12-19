@@ -101,23 +101,21 @@ func TestColorMask(t *testing.T) {
 // newColorModel is a Workspace whose Group web is red, with Space acme
 // blue, its Group data uncoloured, and db-main ungrouped in the uncoloured
 // default Space.
-func newColorModel(t *testing.T, w, h int) (*Model, *fakeCatalog) {
+func newColorModel(t *testing.T, w, h int) (*Model, *testCatalog) {
 	t.Helper()
-	f := &fakeCatalog{
-		entries: []Entry{
-			{Alias: "staging", Group: "web"},
-			{Alias: "prod-web", Description: "public site", Group: "web"},
-			{Alias: "db-main", Description: "postgres"},
-			{Alias: "db", Space: "acme", Group: "data"},
-			{Alias: "cache", Space: "acme"},
+	f := newTestCatalog(t, hostBlocks("staging", "prod-web", "db-main", "db", "cache"), config.Config{
+		Spaces: []config.Space{{Name: "default", Number: 1, Default: true}, {Name: "acme", Number: 2, Color: "blue"}},
+		Groups: []config.Group{{Name: "web", Color: "red"}, {Name: "data", Space: "acme"}},
+		Connections: map[string]config.Connection{
+			"staging":  {Alias: "staging", Group: "web"},
+			"prod-web": {Alias: "prod-web", Description: "public site", Group: "web"},
+			"db-main":  {Alias: "db-main", Description: "postgres"},
+			"db":       {Alias: "db", Space: "acme", Group: "data"},
+			"cache":    {Alias: "cache", Space: "acme"},
 		},
-		groups:      []string{"web"},
-		spaces:      []Space{{Name: "acme"}},
-		spaceGroups: []Group{{Name: "data", Space: "acme"}},
-		groupColors: map[string]string{"web": "red"},
-		spaceColors: map[string]string{"acme": "blue"},
-		identity:    "/home/me/.ssh/id_ed25519",
-	}
+		Experimental: allFeatures,
+		State:        config.State{SelectedIdentity: "/home/me/.ssh/id_ed25519"},
+	})
 	m, err := New(Options{Catalog: f})
 	if err != nil {
 		t.Fatal(err)
@@ -174,38 +172,43 @@ func TestIndicatorColorGolden(t *testing.T) {
 
 func TestCSetsTheColorOfAGroupOrItsSpace(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		open  func(m *Model)
-		keys  []tea.KeyPressMsg
-		want  string
-		color func(m *Model) string
+		name   string
+		open   func(m *Model)
+		keys   []tea.KeyPressMsg
+		want   string
+		color  func(m *Model) string
+		stored func(c *config.Config) string
 	}{
 		{"bare on a Group header starts on its color", func(m *Model) { m.st.SetCursorGroup("web") },
 			[]tea.KeyPressMsg{text("C")[0], keyRight, keyEnter}, "group web yellow",
-			func(m *Model) string { return m.st.Color("", "web") }},
+			func(m *Model) string { return m.st.Color("", "web") },
+			func(c *config.Config) string { return c.Groups[0].Color }},
 		{"bare on an ungrouped Connection colors its Space", func(m *Model) { m.st.SetCursor("db-main") },
 			[]tea.KeyPressMsg{text("C")[0], keyRight, keyEnter}, "space default red",
-			func(m *Model) string { return m.st.Color("", "") }},
+			func(m *Model) string { return m.st.Color("", "") },
+			func(c *config.Config) string { return c.Spaces[0].Color }},
 		{"after the prefix from the pane colors the Active connection's Group", func(m *Model) {
 			m.st.SetCursor("prod-web")
 			press(m, keyEnter)
 			m.st.SetCursor("db-main") // the pane, not the cursor, decides
 		}, []tea.KeyPressMsg{keyPrefix, text("C")[0], keyLeft, keyEnter}, "group web none",
-			func(m *Model) string { return m.st.ActiveColor() }},
+			func(m *Model) string { return m.st.ActiveColor() },
+			func(c *config.Config) string { return c.Groups[0].Color }},
 		{"in the Space picker colors the Space under the cursor", func(m *Model) { press(m, text("P")...) },
 			[]tea.KeyPressMsg{keyDown, text("C")[0], keyRight, keyEnter}, "space acme magenta",
-			func(m *Model) string { return m.st.Color("acme", "") }},
+			func(m *Model) string { return m.st.Color("acme", "") },
+			func(c *config.Config) string { return c.Spaces[1].Color }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, f := newColorModel(t, 100, 12)
 			tc.open(m)
 			press(m, tc.keys...)
-			if !slices.Equal(f.colorOps, []string{tc.want}) {
-				t.Errorf("color calls = %q, want %q", f.colorOps, tc.want)
-			}
 			want := strings.Fields(tc.want)[2]
 			if want == "none" {
 				want = ""
+			}
+			if got := tc.stored(f.config(t)); got != want {
+				t.Errorf("stored color = %q, want %s", got, tc.want)
 			}
 			if got := tc.color(m); got != want {
 				t.Errorf("color after reload = %q, want %q", got, want)
@@ -216,21 +219,26 @@ func TestCSetsTheColorOfAGroupOrItsSpace(t *testing.T) {
 
 func TestColorPromptReturnsToThePickerAndEscChangesNothing(t *testing.T) {
 	m, f := newColorModel(t, 100, 12)
+	colors := func() []string {
+		cfg := f.config(t)
+		return []string{cfg.Spaces[0].Color, cfg.Spaces[1].Color, cfg.Groups[0].Color, cfg.Groups[1].Color}
+	}
+	before := colors()
 	press(m, text("P")...)
 	press(m, text("C")...)
 	if _, ok := m.mode.modal.(*colorInput); !ok {
 		t.Fatalf("modal = %T, want the color prompt", m.mode.modal)
 	}
 	press(m, keyRight, keyEsc)
-	if m.picker() == nil || len(f.colorOps) != 0 {
-		t.Errorf("Esc: modal %T, color calls %q; want the picker and none", m.mode.modal, f.colorOps)
+	if got := colors(); m.picker() == nil || !slices.Equal(got, before) {
+		t.Errorf("Esc: modal %T, stored colors %q; want the picker and %q", m.mode.modal, got, before)
 	}
 	press(m, keyEsc)
 	m.st.SetCursorGroup("web")
 	press(m, text("C")...)
 	press(m, keyEsc)
-	if m.mode.modal != nil || len(f.colorOps) != 0 {
-		t.Errorf("Esc: modal %T, color calls %q; want none", m.mode.modal, f.colorOps)
+	if got := colors(); m.mode.modal != nil || !slices.Equal(got, before) {
+		t.Errorf("Esc: modal %T, stored colors %q; want %q", m.mode.modal, got, before)
 	}
 }
 

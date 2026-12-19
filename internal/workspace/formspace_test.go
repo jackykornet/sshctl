@@ -11,6 +11,18 @@ import (
 )
 
 // formValues returns the open form's values by label.
+// spaceCatalog is a fakeCatalog with the default Space (web in Group prod,
+// and mine) and Spaces acme (db in Group data) and globex (empty), showing
+// the default Space.
+func spaceCatalog() *fakeCatalog {
+	return &fakeCatalog{
+		entries:     append(storeEntries(), Entry{Alias: "db", Space: "acme", Group: "data"}),
+		groups:      []string{"prod"},
+		spaces:      []Space{{Name: "acme"}, {Name: "globex"}},
+		spaceGroups: []Group{{Name: "data", Space: "acme"}},
+	}
+}
+
 func formValues(m *Model) map[string]string {
 	out := map[string]string{}
 	for _, fl := range m.form().fields {
