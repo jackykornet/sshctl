@@ -12,6 +12,7 @@ import (
 
 	"github.com/sshctl/sshctl/internal/catalog"
 	"github.com/sshctl/sshctl/internal/config"
+	"github.com/sshctl/sshctl/internal/launch"
 	"github.com/sshctl/sshctl/internal/network"
 	"github.com/sshctl/sshctl/internal/openssh"
 )
@@ -558,7 +559,7 @@ func (a *app) includeHint(snap catalog.Snapshot) {
 }
 
 // connect runs ssh to an alias, the first operand or -c's value, with its
-// Selected identity, and records it in History once ssh succeeds. After --,
+// Selected identity once the Launch module lets it, and records it in History once ssh succeeds. After --,
 // the operands are a command ssh runs on the host, and sshctl exits with
 // its exit code. A bare word must be a
 // Connection, so a mistyped command is not sent to ssh; -c takes any name,
@@ -587,15 +588,15 @@ func (a *app) connect(in input) error {
 	if alias == "" {
 		return errUsage
 	}
-	if err := a.checkNetwork(alias); err != nil {
-		return err
-	}
-	key, err := a.identityFor(alias)
+	plan, err := a.launcher().Plan([]string{alias}, launch.Login)
 	if err != nil {
 		return err
 	}
-	argv := append(openssh.ConnectArgs(alias, key), remote...)
-	if err := a.runSSH(context.Background(), argv, nil); err != nil {
+	r := plan.Wait(context.Background())[0]
+	if r.Err != nil {
+		return r.Err
+	}
+	if err := a.runSSH(context.Background(), r.Target.LoginArgs(remote...), nil); err != nil {
 		return err
 	}
 	return a.recordHistory(alias)
