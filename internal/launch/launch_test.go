@@ -156,8 +156,8 @@ func TestAnActionTargetsTheConnectionWithItsSelectedIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := plan.Wait(context.Background())
-	if len(got) != 1 || got[0].Err != nil || got[0].Target.Alias != "web" || got[0].Target.Identity != "~/.ssh/work" {
-		t.Errorf("Wait = %+v, want web with ~/.ssh/work", got)
+	if len(got) != 1 || got[0].Err != nil || got[0].Target.Alias != "web" || got[0].Target.Identity != "~/.ssh/work" || got[0].Target.Entry.Space != "work" {
+		t.Errorf("Wait = %+v, want web in work with ~/.ssh/work", got)
 	}
 }
 

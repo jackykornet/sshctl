@@ -92,8 +92,9 @@ type Target struct {
 	// Identity is the Selected identity ssh uses, "" when OpenSSH chooses
 	// keys.
 	Identity string
-	// Tunnels are the Connection's Tunnels.
-	Tunnels []catalog.Tunnel
+	// Entry is the Connection as Plan read it, the zero Entry for a Login
+	// of an alias that is no Connection.
+	Entry catalog.Entry
 }
 
 // LoginArgs returns the ssh command line that logs in to t, running
@@ -105,7 +106,7 @@ func (t Target) LoginArgs(remote ...string) []string {
 // TunnelArgs returns the ssh -N command line that runs t's Tunnels; batch
 // adds BatchMode, for a Launch with no terminal to prompt in.
 func (t Target) TunnelArgs(batch bool) []string {
-	return openssh.TunnelArgs(t.Alias, t.Identity, t.Tunnels, batch)
+	return openssh.TunnelArgs(t.Alias, t.Identity, t.Entry.Tunnels, batch)
 }
 
 // Result is one alias's Target, or why its Launch is refused: a *Refusal
@@ -157,7 +158,7 @@ func (l *Launcher) Plan(aliases []string, kind Kind) (*Plan, error) {
 			continue
 		}
 		p.results[i].Target.Identity = snap.SpaceIdentity(e.Space)
-		p.results[i].Target.Tunnels = e.Tunnels
+		p.results[i].Target.Entry = e
 		n, ok, err := l.catalog.NetworkFor(alias)
 		if err != nil {
 			return nil, err
