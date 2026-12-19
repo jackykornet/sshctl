@@ -264,7 +264,7 @@ func (m *Model) toggleTunnel(alias string) tea.Cmd {
 // A Connection the module refuses, as one that was renamed or deleted or
 // has no Tunnels left, keeps its tunnel as it is, for x to stop.
 func (m *Model) startTunnel(alias string) tea.Cmd {
-	return m.plan(checkKey{kind: checkTunnel, alias: alias}, []string{alias}, Launch{Kind: LaunchTunnel}, func(m *Model, rs []LaunchResult) tea.Cmd {
+	return m.plan(checkKey{kind: checkTunnel, alias: alias}, []string{alias}, LaunchTunnel, func(m *Model, rs []LaunchResult) tea.Cmd {
 		err := rs[0].Err
 		var refusal *launch.Refusal
 		if errors.As(err, &refusal) {

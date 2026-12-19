@@ -36,7 +36,7 @@ func workspaceTree(t *testing.T) *app {
 }
 
 func TestWorkspaceLaunchRunsSshWithTheSelectedIdentity(t *testing.T) {
-	got, err := workspaceLaunch(t, workspaceTree(t), "web", workspace.Launch{Kind: workspace.LaunchShell})
+	got, err := workspaceLaunch(t, workspaceTree(t), "web", workspace.LaunchShell)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,23 +51,23 @@ func TestWorkspaceLaunchRunsActionAsSshctlItself(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, action := range []workspace.Action{workspace.ActionBootstrap, workspace.ActionProvision} {
-		got, err := workspaceLaunch(t, a, "web", workspace.Launch{Action: action})
+	for action, name := range map[workspace.Launch]string{workspace.ActionBootstrap: "bootstrap", workspace.ActionProvision: "provision"} {
+		got, err := workspaceLaunch(t, a, "web", action)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if want := []string{self, string(action), "--", "web"}; !slices.Equal(got, want) {
-			t.Errorf("Launch(web, %s) = %v, want %v", action, got, want)
+		if want := []string{self, name, "--", "web"}; !slices.Equal(got, want) {
+			t.Errorf("Launch(web, %s) = %v, want %v", name, got, want)
 		}
 	}
-	if _, err := workspaceLaunch(t, a, "gone", workspace.Launch{Action: workspace.ActionBootstrap}); !errors.Is(err, launch.ErrNotAConnection) {
+	if _, err := workspaceLaunch(t, a, "gone", workspace.ActionBootstrap); !errors.Is(err, launch.ErrNotAConnection) {
 		t.Errorf("Launch(gone, bootstrap) = %v, want it refused", err)
 	}
 }
 
 func TestWorkspaceLaunchRunsTheConnectionsTunnelsInBatchMode(t *testing.T) {
 	a := workspaceTree(t)
-	got, err := workspaceLaunch(t, a, "web", workspace.Launch{Kind: workspace.LaunchTunnel})
+	got, err := workspaceLaunch(t, a, "web", workspace.LaunchTunnel)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestWorkspaceLaunchRunsTheConnectionsTunnelsInBatchMode(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("Launch(web, tunnel) = %v, want %v", got, want)
 	}
-	if _, err := workspaceLaunch(t, a, "db", workspace.Launch{Kind: workspace.LaunchTunnel}); !errors.Is(err, launch.ErrNoTunnels) {
+	if _, err := workspaceLaunch(t, a, "db", workspace.LaunchTunnel); !errors.Is(err, launch.ErrNoTunnels) {
 		t.Errorf("Launch(db, tunnel) = %v, want it refused: db has no Tunnels", err)
 	}
 }

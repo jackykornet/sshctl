@@ -13,8 +13,8 @@ import (
 )
 
 // networkHosts and networkConfig declare web (with the Tunnel panel) and
-// db in Group prod, which needs a Network, and loose, which needs none, with
-// no Network records.
+// db in Group prod, and loose, ungrouped, with no Network records, so none
+// needs a Network.
 var networkHosts = hostBlocks("web", "db", "loose")
 
 func networkConfig() config.Config {
@@ -37,15 +37,30 @@ func prodNetwork(t *testing.T, c *testCatalog) string {
 // acme is the Network the tests' Connections need.
 var acme = network.Network{Name: "acme", Probe: "dc01.acme.local:389"}
 
-// newNetworkModel is a recording Workspace over networkConfig whose prod
+// acmeConfig is networkConfig with the Network acme stored, and needed by
+// the Group prod.
+func acmeConfig() config.Config {
+	cfg := networkConfig()
+	cfg.Networks = []network.Network{acme}
+	cfg.Groups[0].Network = acme.Name
+	return cfg
+}
+
+// newNetworkModel is a recording Workspace over acmeConfig, whose prod
 // Connections need the Network acme, which answers when up is true. probes
 // counts the probes run.
-func newNetworkModel(t *testing.T, up bool) (m *Model, r *catalogRecorder, probes *int) {
+func newNetworkModel(t *testing.T, up bool) (m *Model, r *catalogRecorder, probes func() int) {
 	t.Helper()
-	m, r = newRecordingTestModel(t, newTestCatalog(t, networkHosts, networkConfig()))
-	r.networks = map[string]network.Network{"web": acme, "db": acme}
-	r.up = func(network.Network) bool { return up }
-	return m, r, &r.probes
+	m, r = newRecordingTestModel(t, newTestCatalog(t, networkHosts, acmeConfig()))
+	r.probe.up = []bool{up}
+	return m, r, r.probe.count
+}
+
+// newNetworkPromptModel is a recording Workspace over networkConfig, for
+// the Network prompt N.
+func newNetworkPromptModel(t *testing.T) (*Model, *catalogRecorder) {
+	t.Helper()
+	return newRecordingTestModel(t, newTestCatalog(t, networkHosts, networkConfig()))
 }
 
 // awaitNetwork runs cmd, and every command it batches, until one answers
@@ -99,8 +114,8 @@ func TestOpeningWaitsForTheNetwork(t *testing.T) {
 	if !slices.Equal(r.started(), []string{"web"}) || m.st.Active() == nil {
 		t.Errorf("started %v, want web open once acme answered", r.started())
 	}
-	if m.status != "" || *probes != 1 {
-		t.Errorf("status = %q after %d probes, want it cleared after one", m.status, *probes)
+	if m.status != "" || probes() != 1 {
+		t.Errorf("status = %q after %d probes, want it cleared after one", m.status, probes())
 	}
 }
 
@@ -120,8 +135,8 @@ func TestAConnectionThatNeedsNoNetworkOpensAtOnce(t *testing.T) {
 	m, r, probes := newNetworkModel(t, false)
 	m.st.SetCursor("loose")
 	press(m, keyEnter)
-	if !slices.Equal(r.started(), []string{"loose"}) || *probes != 0 {
-		t.Errorf("started %v after %d probes, want loose at once", r.started(), *probes)
+	if !slices.Equal(r.started(), []string{"loose"}) || probes() != 0 {
+		t.Errorf("started %v after %d probes, want loose at once", r.started(), probes())
 	}
 }
 
@@ -134,8 +149,8 @@ func TestOpeningAGroupProbesOnceAndOpensNothingWhileDown(t *testing.T) {
 		if !up {
 			want = nil
 		}
-		if !slices.Equal(r.started(), want) || *probes != 1 {
-			t.Errorf("up=%v: started %v after %d probes, want %v after one", up, r.started(), *probes, want)
+		if !slices.Equal(r.started(), want) || probes() != 1 {
+			t.Errorf("up=%v: started %v after %d probes, want %v after one", up, r.started(), probes(), want)
 		}
 	}
 }
@@ -156,7 +171,7 @@ func TestATunnelWhoseNetworkIsDownFailsWithItsError(t *testing.T) {
 }
 
 func TestNSetsTheGroupsNetwork(t *testing.T) {
-	m, r, _ := newNetworkModel(t, true)
+	m, r := newNetworkPromptModel(t)
 	r.edit(t, func(cfg *config.Config) {
 		cfg.Networks = []catalog.Network{{Name: "acme", Probe: "dc01.acme.local:389"}, {Name: "globex", Probe: "10.0.0.1:22"}}
 	})
@@ -184,7 +199,7 @@ func TestNSetsTheGroupsNetwork(t *testing.T) {
 }
 
 func TestNRefusesWhileTheFeatureIsOffOrThereIsNoNetwork(t *testing.T) {
-	m, r, _ := newNetworkModel(t, true)
+	m, r := newNetworkPromptModel(t)
 	m.st.SetCursor("web")
 	press(m, text("N")...)
 	if m.mode.modal != nil || !strings.Contains(m.status, "sshctl network add") {
@@ -210,8 +225,8 @@ func TestEnterTwiceWhileProbingOpensOneTab(t *testing.T) {
 		t.Errorf("status = %q, want the second Enter to say the probe is still running", m.status)
 	}
 	awaitNetwork(t, m, first)
-	if !slices.Equal(r.started(), []string{"web"}) || *probes != 1 {
-		t.Errorf("started %v after %d probes, want one tab after one probe", r.started(), *probes)
+	if !slices.Equal(r.started(), []string{"web"}) || probes() != 1 {
+		t.Errorf("started %v after %d probes, want one tab after one probe", r.started(), probes())
 	}
 	if c := m.st.Get("web"); len(c.Sessions) != 1 {
 		t.Errorf("web has %d tabs, want 1", len(c.Sessions))
@@ -234,11 +249,10 @@ func TestTAgainWhileProbingCancelsTheTunnelStart(t *testing.T) {
 // the probe ran, so the tab opens in its own Space without taking focus
 // or becoming the new Space's Active connection.
 func TestALateAnswerOpensTheTabInItsOwnSpace(t *testing.T) {
-	cfg := networkConfig()
+	cfg := acmeConfig()
 	cfg.Spaces = []config.Space{{Name: "default", Number: 1, Default: true}, {Name: "vps", Number: 2}}
 	cfg.Connections["vps"] = config.Connection{Alias: "vps", Space: "vps"}
 	m, r := newRecordingTestModel(t, newTestCatalog(t, networkHosts+hostBlocks("vps"), cfg))
-	r.networks = map[string]network.Network{"web": acme}
 	m.st.SetCursor("web")
 	cmd := press(m, keyEnter)
 	press(m, text("2")...)
@@ -258,25 +272,11 @@ func TestALateAnswerOpensTheTabInItsOwnSpace(t *testing.T) {
 	}
 }
 
-func TestAnOrphanedConnectionIsNotProbed(t *testing.T) {
-	m, r := newRecordingTestModel(t, newTestCatalog(t, "", config.Config{
-		// gone has a description, as metadata with none is not stored.
-		Connections:  map[string]config.Connection{"gone": {Alias: "gone", Description: "orphaned"}},
-		Experimental: allFeatures,
-	}))
-	r.networks = map[string]network.Network{"gone": acme}
-	m.st.SetCursor("gone")
-	press(m, keyEnter)
-	if probed := r.probes > 0; probed || len(r.calls) != 0 || !strings.Contains(m.status, "missing from ssh_config") {
-		t.Errorf("probed %v, started %v, status %q, want no probe and the Orphaned message", probed, r.started(), m.status)
-	}
-}
-
 // TestNKeepsAMissingNetwork: a Network name with no record is offered as
 // it is, and the prompt starts on it, so Enter changes nothing; it opens
 // even when there is no Network to choose.
 func TestNKeepsAMissingNetwork(t *testing.T) {
-	m, r, _ := newNetworkModel(t, true)
+	m, r := newNetworkPromptModel(t)
 	r.edit(t, func(cfg *config.Config) { cfg.Groups[0].Network = "oldvpn" })
 	m.reload("", "")
 	m.st.SetCursor("web")
@@ -298,12 +298,12 @@ func TestNKeepsAMissingNetwork(t *testing.T) {
 // while a plain tab's probe runs is not lost.
 func TestADifferentRequestWhileProbingGetsItsOwnProbe(t *testing.T) {
 	m, r, probes := newNetworkModel(t, true)
-	plain := m.open("web", Launch{})
-	action := m.open("web", Launch{Action: ActionBootstrap})
+	plain := m.open("web", LaunchShell)
+	action := m.open("web", ActionBootstrap)
 	awaitNetwork(t, m, plain)
 	awaitNetwork(t, m, action)
-	if len(r.calls) != 2 || r.calls[1].launch.Action != ActionBootstrap || *probes != 2 {
-		t.Errorf("calls %+v after %d probes, want a plain tab and a Bootstrap tab", r.calls, *probes)
+	if len(r.calls) != 2 || r.calls[1].launch != ActionBootstrap || probes() != 2 {
+		t.Errorf("calls %+v after %d probes, want a plain tab and a Bootstrap tab", r.calls, probes())
 	}
 }
 
@@ -321,7 +321,7 @@ func TestClosingAnEndedTabWhileItsReconnectIsCheckedSaysNothing(t *testing.T) {
 }
 
 func TestNSetsAGroupBackToInheritWithNoNetworks(t *testing.T) {
-	m, r, _ := newNetworkModel(t, true)
+	m, r := newNetworkPromptModel(t)
 	r.edit(t, func(cfg *config.Config) { cfg.Groups[0].Network = "none" })
 	m.reload("", "")
 	m.st.SetCursor("web")

@@ -33,7 +33,7 @@ func (a *app) tunnelRun(in input) error {
 	case err != nil:
 		return err
 	}
-	printTunnels(a.out, withAlias(alias, target.Tunnels), false)
+	printTunnels(a.out, withAlias(alias, target.Entry.Tunnels), false)
 	fmt.Fprintln(a.out, "Press Ctrl-C to stop.")
 	// Ctrl-C reaches ssh too, which stops; sshctl waits for it so it can
 	// return ssh's exit status rather than die first.

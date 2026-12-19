@@ -20,6 +20,18 @@ type Launcher interface {
 	Plan(aliases []string, l Launch) (LaunchPlan, error)
 }
 
+// Kind is the Launch module's kind for l: a Login for a shell, Tunnels for
+// a tunnel, and an Action for each of sshctl's own Actions.
+func (l Launch) Kind() launch.Kind {
+	switch {
+	case l == LaunchTunnel:
+		return launch.Tunnels
+	case l.Action() != "":
+		return launch.Action
+	}
+	return launch.Login
+}
+
 // LaunchPlan is a planned Launch: the Networks still to probe, and Wait.
 type LaunchPlan struct {
 	// Networks are the names of the Networks Wait probes, for the status

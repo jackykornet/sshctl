@@ -11,7 +11,7 @@ import (
 	"github.com/sshctl/sshctl/internal/config"
 )
 
-var bootstrapLaunch = Launch{Action: ActionBootstrap}
+var bootstrapLaunch = ActionBootstrap
 
 func TestPrefixIBootstrapsCursorConnectionInItsOwnTab(t *testing.T) {
 	m, r := newRecordingModel(t, []Entry{{Alias: "alpha"}, {Alias: "beta"}})
@@ -22,7 +22,7 @@ func TestPrefixIBootstrapsCursorConnectionInItsOwnTab(t *testing.T) {
 		t.Fatalf("Command calls = %v, want [%v]", r.calls, want)
 	}
 	c := m.st.Active()
-	if c == nil || c.Alias != "beta" || len(c.Sessions) != 1 || c.Sessions[0].Action != ActionBootstrap {
+	if c == nil || c.Alias != "beta" || len(c.Sessions) != 1 || c.Sessions[0].Launch != ActionBootstrap {
 		t.Fatalf("active = %+v, want beta with one Bootstrap tab", c)
 	}
 }
@@ -71,7 +71,7 @@ func TestBootstrapTabAnswersPromptsAndShowsExitCode(t *testing.T) {
 	})
 	press(m, keyPrefix, text("i")[0])
 	sess := m.st.Active().CurrentSession()
-	if sess.Action != ActionBootstrap {
+	if sess.Launch != ActionBootstrap {
 		t.Fatalf("session = %+v, want a Bootstrap tab", sess)
 	}
 	pump(t, m, func() bool { return strings.Contains(screen(m), "alpha password:") })
@@ -89,7 +89,7 @@ func TestPrefixIBootstrapsActiveConnectionWhilePaneHasFocus(t *testing.T) {
 	press(m, keyEnter) // alpha 1: ssh, focus moves to the pane
 	m.st.MoveCursor(1) // the cursor moving to beta does not change the target
 	press(m, keyPrefix, text("i")[0])
-	want := []commandCall{{"alpha", Launch{}}, {"alpha", bootstrapLaunch}}
+	want := []commandCall{{"alpha", LaunchShell}, {"alpha", bootstrapLaunch}}
 	if !slices.Equal(r.calls, want) {
 		t.Fatalf("Command calls = %v, want %v", r.calls, want)
 	}
@@ -113,7 +113,7 @@ func TestSaveAndBootstrapOpensBootstrapTabForSavedAlias(t *testing.T) {
 	if len(r.calls) != 1 || r.calls[0] != want {
 		t.Fatalf("Command calls = %v, want [%v]", r.calls, want)
 	}
-	if c := m.st.Active(); c == nil || c.Alias != "api" || c.CurrentSession().Action != ActionBootstrap {
+	if c := m.st.Active(); c == nil || c.Alias != "api" || c.CurrentSession().Launch != ActionBootstrap {
 		t.Fatalf("active = %+v, want api's Bootstrap tab", c)
 	}
 }

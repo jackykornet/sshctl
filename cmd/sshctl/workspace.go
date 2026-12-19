@@ -76,14 +76,7 @@ func resolveEndpoint(alias string) (openssh.Endpoint, error) {
 type workspaceLauncher struct{ a *app }
 
 func (w workspaceLauncher) Plan(aliases []string, l workspace.Launch) (workspace.LaunchPlan, error) {
-	kind := launch.Login
-	switch {
-	case l.Action != "":
-		kind = launch.Action
-	case l.Kind == workspace.LaunchTunnel:
-		kind = launch.Tunnels
-	}
-	p, err := w.a.launcher().Plan(aliases, kind)
+	p, err := w.a.launcher().Plan(aliases, l.Kind())
 	if err != nil {
 		return workspace.LaunchPlan{}, err
 	}
@@ -106,14 +99,14 @@ func (w workspaceLauncher) Plan(aliases []string, l workspace.Launch) (workspace
 
 // workspaceArgv is the command line that runs l for t.
 func workspaceArgv(t launch.Target, l workspace.Launch) ([]string, error) {
-	switch {
-	case l.Action != "":
+	switch l.Kind() {
+	case launch.Action:
 		self, err := os.Executable()
 		if err != nil {
 			return nil, err
 		}
-		return []string{self, string(l.Action), "--", t.Alias}, nil
-	case l.Kind == workspace.LaunchTunnel:
+		return []string{self, l.Action(), "--", t.Alias}, nil
+	case launch.Tunnels:
 		return t.TunnelArgs(true), nil
 	}
 	return t.LoginArgs(), nil

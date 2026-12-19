@@ -10,7 +10,7 @@ import (
 	"github.com/sshctl/sshctl/internal/config"
 )
 
-var tunnelLaunch = Launch{Kind: LaunchTunnel}
+var tunnelLaunch = LaunchTunnel
 
 // newTunnelLayoutModel returns a w×h Workspace with no processes, whose
 // prod-web and db-main (default Space) and vps (Space 2) have Tunnels, and
@@ -79,7 +79,8 @@ func newTunnelProcessModel(t *testing.T, s script) *Model {
 		t.Skip("uses POSIX-only tools")
 	}
 	f := entriesCatalog(t, tunnelEntries(), config.Config{})
-	l := &launches{conns: f.conns(t), argv: s.argv}
+	l := newRealLaunch(f)
+	l.argv = s.argv
 	m, err := New(Options{Catalog: f, Launch: l})
 	if err != nil {
 		t.Fatal(err)
@@ -87,7 +88,7 @@ func newTunnelProcessModel(t *testing.T, s script) *Model {
 	t.Cleanup(m.closeAll)
 	t.Cleanup(func() {
 		for _, c := range l.calls {
-			if c.launch.Kind != LaunchTunnel {
+			if c.launch != LaunchTunnel {
 				t.Errorf("Launch(%s, %+v), want a tunnel launch", c.alias, c.launch)
 			}
 		}

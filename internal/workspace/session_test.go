@@ -33,9 +33,11 @@ func newSessionModel(t *testing.T, s script) (*Model, *[]string) {
 		t.Skip("uses POSIX-only tools")
 	}
 	f := entriesCatalog(t, []Entry{{Alias: "alpha"}, {Alias: "beta"}}, config.Config{})
+	l := newRealLaunch(f)
+	l.argv = s.argv
 	m, err := New(Options{
 		Catalog:         f,
-		Launch:          &launches{conns: f.conns(t), argv: s.argv},
+		Launch:          l,
 		ScrollbackLines: 100,
 	})
 	if err != nil {

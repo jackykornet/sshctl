@@ -344,7 +344,7 @@ func TestKeyUseSpaceSelectsTheKeyTheSpacesConnectionsUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	for alias, want := range map[string]string{"db": acme, "web": global} {
-		got, err := workspaceLaunch(t, a, alias, workspace.Launch{})
+		got, err := workspaceLaunch(t, a, alias, workspace.LaunchShell)
 		if err != nil {
 			t.Fatal(err)
 		}

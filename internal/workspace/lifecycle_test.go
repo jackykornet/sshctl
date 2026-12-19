@@ -12,8 +12,8 @@ import (
 
 func TestFailedStartLeavesNoTabAndKeepsActiveConnection(t *testing.T) {
 	m, r := newRecordingModel(t, []Entry{{Alias: "alpha"}, {Alias: "beta"}}, "beta")
-	openTab(t, m, "alpha", Launch{})
-	_, err := m.sessions.open("beta", Launch{}, []string{"sshctl-test-no-such-program"})
+	openTab(t, m, "alpha", LaunchShell)
+	_, err := m.sessions.open("beta", LaunchShell, []string{"sshctl-test-no-such-program"})
 	var se *startError
 	if !errors.As(err, &se) || se.alias != "beta" {
 		t.Fatalf("err = %v, want a startError for beta", err)
@@ -31,7 +31,7 @@ func TestFailedStartLeavesNoTabAndKeepsActiveConnection(t *testing.T) {
 
 func TestEndedProcessEndsSessionWithExitCode(t *testing.T) {
 	m, _ := newSessionModel(t, script{sh: `exit 3`, cmd: `exit 3`})
-	sess := openTab(t, m, "alpha", Launch{})
+	sess := openTab(t, m, "alpha", LaunchShell)
 	pump(t, m, func() bool { return sess.Ended })
 	if sess.ExitCode != 3 || !m.st.Get("alpha").Open() {
 		t.Fatalf("exit = %d open = %v; an ended tab keeps its Connection open", sess.ExitCode, m.st.Get("alpha").Open())
@@ -40,7 +40,7 @@ func TestEndedProcessEndsSessionWithExitCode(t *testing.T) {
 
 func TestReconnectRestartsEndedSessionAndIgnoresOldRunner(t *testing.T) {
 	m, r := newRecordingModel(t, []Entry{{Alias: "alpha"}})
-	sess := openTab(t, m, "alpha", Launch{Action: ActionBootstrap})
+	sess := openTab(t, m, "alpha", ActionBootstrap)
 	pump(t, m, func() bool { return sess.Ended })
 	old := m.sessions.runner(sess)
 	if err := reconnectTab(m, sess); err != nil {
@@ -53,7 +53,7 @@ func TestReconnectRestartsEndedSessionAndIgnoresOldRunner(t *testing.T) {
 	if sess.Ended {
 		t.Fatal("an ended message from the replaced runner must be ignored")
 	}
-	if want := (commandCall{"alpha", Launch{Action: ActionBootstrap}}); len(r.calls) != 2 || r.calls[1] != want {
+	if want := (commandCall{"alpha", ActionBootstrap}); len(r.calls) != 2 || r.calls[1] != want {
 		t.Fatalf("Launch calls = %v, want a second %v", r.calls, want)
 	}
 }
@@ -75,8 +75,8 @@ func TestReconnectRefusesLiveOrOrphanedSession(t *testing.T) {
 
 func TestClosingLastTabClosesConnectionAndRunner(t *testing.T) {
 	m, _ := newSessionModel(t, script{sh: `sleep 30`, cmd: `ping -n 30 127.0.0.1 >nul`})
-	a := openTab(t, m, "alpha", Launch{})
-	b := openTab(t, m, "alpha", Launch{})
+	a := openTab(t, m, "alpha", LaunchShell)
+	b := openTab(t, m, "alpha", LaunchShell)
 	if m.sessions.runner(a) == nil || m.sessions.runner(b) == nil {
 		t.Fatal("both tabs should have a process")
 	}

@@ -46,44 +46,43 @@ func (s *Session) Label() string {
 	switch {
 	case s.Name != "":
 		return s.Name
-	case s.Action != "":
-		return string(s.Action)
+	case s.Action() != "":
+		return s.Action()
 	}
 	return "ssh"
 }
 
-// A Launch is what a process runs for its Connection: ssh to it (a login
-// shell or its Tunnels), or one of sshctl's own Actions on it.
-type Launch struct {
-	// Kind is what ssh runs, when there is no Action.
-	Kind LaunchKind
-	// Action, when set, runs sshctl's own command of that name on the
-	// Connection ("sshctl bootstrap <alias>") instead of ssh. Its tab is
-	// labelled with the Action, and when it exits with status 0 the
-	// connection list is reloaded, since an Action may change Host blocks.
-	Action Action
-}
-
-// A LaunchKind is what ssh runs on a Launch's Connection.
-type LaunchKind int
+// A Launch is what a process runs for its Connection: ssh to it, a login
+// shell or its Tunnels, or one of sshctl's own Actions on it. One value says
+// it all, so a Launch is never both a tunnel and an Action.
+type Launch int
 
 const (
-	// LaunchShell is a login shell.
-	LaunchShell LaunchKind = iota
+	// LaunchShell, the zero Launch, is a login shell.
+	LaunchShell Launch = iota
 	// LaunchTunnel runs the Connection's Tunnels (ssh -N -L …, in
 	// BatchMode) as a background process with no pseudo-terminal and no
 	// tab. It is not a Session; see tunnels.
 	LaunchTunnel
+	// ActionBootstrap runs Bootstrap ("sshctl bootstrap <alias>").
+	ActionBootstrap
+	// ActionProvision runs Provision ("sshctl provision <alias>").
+	ActionProvision
 )
 
-// An Action is an sshctl command a Session can run on its Connection.
-type Action string
-
-// ActionBootstrap runs Bootstrap ("sshctl bootstrap <alias>").
-const ActionBootstrap Action = "bootstrap"
-
-// ActionProvision runs Provision ("sshctl provision <alias>").
-const ActionProvision Action = "provision"
+// Action is the name of the sshctl command an Action runs on the
+// Connection ("bootstrap"), or "" when l is ssh. An Action's tab is
+// labelled with it, and when it exits with status 0 the connection list is
+// reloaded, since an Action may change Host blocks.
+func (l Launch) Action() string {
+	switch l {
+	case ActionBootstrap:
+		return "bootstrap"
+	case ActionProvision:
+		return "provision"
+	}
+	return ""
+}
 
 // Connection is a Connection together with its Sessions in this Workspace.
 type Connection struct {
@@ -502,10 +501,8 @@ func (s *State) OwnColor(ref, group string) string {
 // inherits.
 func (s *State) OwnNetwork(ref, group string) string {
 	if group == "" {
-		if i := slices.IndexFunc(s.snap.Spaces, func(sp Space) bool { return spaceRef(sp) == ref }); i >= 0 {
-			return s.snap.Spaces[i].Network
-		}
-		return ""
+		sp, _ := s.snap.Space(ref)
+		return sp.Network
 	}
 	g, _ := s.snap.Group(ref, group)
 	return g.Network

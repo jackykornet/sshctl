@@ -57,14 +57,7 @@ func (a *app) bootstrap(alias string) error {
 	if err != nil {
 		return err
 	}
-	snap, err := a.catalog().Snapshot()
-	if err != nil {
-		return err
-	}
-	e, ok := snap.Entry(alias)
-	if !ok {
-		return fmt.Errorf("%s is not a Host in ssh_config", alias)
-	}
+	e := target.Entry
 	key := target.Identity
 	if key == "" {
 		if key, err = a.generateIdentity(ctx); err != nil {
