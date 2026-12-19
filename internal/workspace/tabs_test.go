@@ -96,7 +96,7 @@ func TestReconnectKeepsTypedName(t *testing.T) {
 	press(m, keyEnter)
 	sess := m.st.Active().CurrentSession()
 	sess.Ended, sess.Name = true, "logs"
-	if err := m.sessions.reconnect(sess); err != nil {
+	if err := reconnectTab(m, sess); err != nil {
 		t.Fatal(err)
 	}
 	if sess.Name != "logs" {

@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -11,10 +12,8 @@ import (
 
 func TestFailedStartLeavesNoTabAndKeepsActiveConnection(t *testing.T) {
 	m, r := newRecordingModel(t, []Entry{{Alias: "alpha"}, {Alias: "beta"}}, "beta")
-	if _, err := m.sessions.open("alpha", Launch{}); err != nil {
-		t.Fatal(err)
-	}
-	_, err := m.sessions.open("beta", Launch{})
+	openTab(t, m, "alpha", Launch{})
+	_, err := m.sessions.open("beta", Launch{}, []string{"sshctl-test-no-such-program"})
 	var se *startError
 	if !errors.As(err, &se) || se.alias != "beta" {
 		t.Fatalf("err = %v, want a startError for beta", err)
@@ -25,17 +24,14 @@ func TestFailedStartLeavesNoTabAndKeepsActiveConnection(t *testing.T) {
 	if a := m.st.Active(); a == nil || a.Alias != "alpha" {
 		t.Fatalf("active = %v, want alpha unchanged", a)
 	}
-	if got := r.started(); len(got) != 2 {
-		t.Fatalf("Command calls = %v", got)
+	if got := r.started(); len(got) != 1 {
+		t.Fatalf("Launch calls = %v", got)
 	}
 }
 
 func TestEndedProcessEndsSessionWithExitCode(t *testing.T) {
 	m, _ := newSessionModel(t, script{sh: `exit 3`, cmd: `exit 3`})
-	sess, err := m.sessions.open("alpha", Launch{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	sess := openTab(t, m, "alpha", Launch{})
 	pump(t, m, func() bool { return sess.Ended })
 	if sess.ExitCode != 3 || !m.st.Get("alpha").Open() {
 		t.Fatalf("exit = %d open = %v; an ended tab keeps its Connection open", sess.ExitCode, m.st.Get("alpha").Open())
@@ -44,13 +40,10 @@ func TestEndedProcessEndsSessionWithExitCode(t *testing.T) {
 
 func TestReconnectRestartsEndedSessionAndIgnoresOldRunner(t *testing.T) {
 	m, r := newRecordingModel(t, []Entry{{Alias: "alpha"}})
-	sess, err := m.sessions.open("alpha", Launch{Action: ActionBootstrap})
-	if err != nil {
-		t.Fatal(err)
-	}
+	sess := openTab(t, m, "alpha", Launch{Action: ActionBootstrap})
 	pump(t, m, func() bool { return sess.Ended })
 	old := m.sessions.runner(sess)
-	if err := m.sessions.reconnect(sess); err != nil {
+	if err := reconnectTab(m, sess); err != nil {
 		t.Fatal(err)
 	}
 	if sess.Ended || sess.ExitCode != 0 || m.sessions.runner(sess) == old {
@@ -61,32 +54,29 @@ func TestReconnectRestartsEndedSessionAndIgnoresOldRunner(t *testing.T) {
 		t.Fatal("an ended message from the replaced runner must be ignored")
 	}
 	if want := (commandCall{"alpha", Launch{Action: ActionBootstrap}}); len(r.calls) != 2 || r.calls[1] != want {
-		t.Fatalf("Command calls = %v, want a second %v", r.calls, want)
+		t.Fatalf("Launch calls = %v, want a second %v", r.calls, want)
 	}
 }
 
 func TestReconnectRefusesLiveOrOrphanedSession(t *testing.T) {
 	m, r := newRecordingModel(t, []Entry{{Alias: "alpha"}})
-	sess, err := m.sessions.open("alpha", Launch{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := m.sessions.reconnect(sess); err == nil || len(r.calls) != 1 {
+	press(m, keyEnter)
+	sess := m.st.Active().CurrentSession()
+	if err := m.sessions.reconnect(sess, nil); err == nil || len(r.calls) != 1 {
 		t.Fatalf("reconnecting a live Session: err = %v calls = %v", err, r.calls)
 	}
 	pump(t, m, func() bool { return sess.Ended })
-	snap := m.st.Snapshot()
-	snap.Entries = nil // alpha's Host is gone; its open tab keeps it listed, orphaned
-	m.st.Apply(snap)
-	if err := m.sessions.reconnect(sess); !errors.Is(err, ErrOrphaned) || !sess.Ended || len(r.calls) != 1 {
-		t.Fatalf("reconnecting an orphaned Connection: err = %v ended = %v calls = %v", err, sess.Ended, r.calls)
+	r.fakeCatalog.entries = []Entry{{Alias: "alpha", Orphaned: true}} // alpha's Host is gone
+	m.reconnect()
+	if !strings.Contains(m.status, "alpha is missing from ssh_config") || !sess.Ended || len(r.calls) != 1 {
+		t.Fatalf("reconnecting an orphaned Connection: status = %q ended = %v calls = %v", m.status, sess.Ended, r.calls)
 	}
 }
 
 func TestClosingLastTabClosesConnectionAndRunner(t *testing.T) {
 	m, _ := newSessionModel(t, script{sh: `sleep 30`, cmd: `ping -n 30 127.0.0.1 >nul`})
-	a, _ := m.sessions.open("alpha", Launch{})
-	b, _ := m.sessions.open("alpha", Launch{})
+	a := openTab(t, m, "alpha", Launch{})
+	b := openTab(t, m, "alpha", Launch{})
 	if m.sessions.runner(a) == nil || m.sessions.runner(b) == nil {
 		t.Fatal("both tabs should have a process")
 	}

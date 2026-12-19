@@ -5,6 +5,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/sshctl/sshctl/internal/launch"
 )
 
 // historyPicker lists History in the pane, most recent first, from every
@@ -104,7 +105,7 @@ func (p *historyPicker) keys() []boundKey {
 		}
 		r := rows[p.cursor]
 		if r.missing() {
-			p.note = r.alias + " is missing from ssh_config"
+			p.note = (&launch.Refusal{Alias: r.alias, Err: launch.ErrOrphaned}).Error()
 			return nil
 		}
 		m.showModal(nil)

@@ -78,19 +78,20 @@ func newTunnelProcessModel(t *testing.T, s script) *Model {
 	if runtime.GOOS == "windows" && s.cmd == "" {
 		t.Skip("uses POSIX-only tools")
 	}
-	m, err := New(Options{
-		Catalog: &fakeCatalog{entries: tunnelEntries()},
-		Command: func(alias string, l Launch) ([]string, error) {
-			if l.Kind != LaunchTunnel {
-				t.Errorf("Command(%s, %+v), want a tunnel launch", alias, l)
-			}
-			return s.argv(alias), nil
-		},
-	})
+	f := &fakeCatalog{entries: tunnelEntries()}
+	l := &launches{conns: func() []Entry { return f.entries }, argv: s.argv}
+	m, err := New(Options{Catalog: f, Launch: l})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(m.closeAll)
+	t.Cleanup(func() {
+		for _, c := range l.calls {
+			if c.launch.Kind != LaunchTunnel {
+				t.Errorf("Launch(%s, %+v), want a tunnel launch", c.alias, c.launch)
+			}
+		}
+	})
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 12})
 	return m
 }
@@ -328,9 +329,9 @@ func TestRRefusesATunnelWhoseConnectionIsGone(t *testing.T) {
 		t.Fatal("r must leave web's tunnel as it is")
 	}
 	if len(r.calls) != 1 {
-		t.Errorf("Command calls = %+v, want only the first start", r.calls)
+		t.Errorf("Launch calls = %+v, want only the first start", r.calls)
 	}
-	if !m.statusErr || !strings.Contains(m.status, "web is no longer in the connection list") {
+	if !m.statusErr || !strings.Contains(m.status, "web is not a Connection; x stops its tunnel") {
 		t.Errorf("status %q (error %v), want it to say web is gone", m.status, m.statusErr)
 	}
 	if alias, ok := m.tunnelTarget(); !ok || alias != "web" {

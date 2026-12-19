@@ -1,34 +1,30 @@
 package workspace
 
-import (
-	"errors"
-	"fmt"
-)
+import "errors"
 
 // sessions owns every Session's lifecycle: its record in State (tab number,
 // live or ended, exit code), the runner behind it, and through the runner its
 // scroll position. The Model asks it for one intent at a time and never sets
 // a Session's lifecycle fields itself.
 type sessions struct {
-	st *State
-	ev *events
-	// command returns the argv for a Session; nil starts no process (tests).
-	command    func(alias string, l Launch) ([]string, error)
+	st         *State
+	ev         *events
 	scrollback int
 	// size is the pane size a new process starts at.
 	size    func() (w, h int)
 	runners map[*Session]*runner
 }
 
-// open starts a new Session (tab) for alias running what l says, and makes
-// it the Active connection's current tab. When the process cannot start,
+// open starts a new Session (tab) for alias running argv, which the Launch
+// module gave for l, and makes it the Active connection's current tab; nil
+// argv starts no process (layout tests). When the process cannot start,
 // State is left as it was and the error is a *startError.
-func (s *sessions) open(alias string, l Launch) (*Session, error) {
+func (s *sessions) open(alias string, l Launch, argv []string) (*Session, error) {
 	if err := s.st.checkOpen(alias); err != nil {
 		return nil, err
 	}
 	sess := &Session{Launch: l}
-	if err := s.start(alias, sess); err != nil {
+	if err := s.start(sess, argv); err != nil {
 		return nil, &startError{alias, err}
 	}
 	s.st.addSession(alias, sess)
@@ -46,20 +42,18 @@ func (s *sessions) ended(msg sessionEndedMsg) bool {
 	return true
 }
 
-// reconnect starts a new process in sess's tab after it ended. It refuses a
-// live Session and an orphaned Connection; when the process cannot start the
-// Session stays ended and the error is a *startError.
-func (s *sessions) reconnect(sess *Session) error {
+// reconnect starts argv, which the Launch module gave for sess's Launch, in
+// sess's tab after it ended. It refuses a live Session; when the process
+// cannot start the Session stays ended and the error is a *startError.
+func (s *sessions) reconnect(sess *Session, argv []string) error {
 	c := s.st.connectionOf(sess)
 	switch {
 	case c == nil:
 		return errors.New("session is closed")
 	case !sess.Ended:
 		return errors.New("session is still running")
-	case c.Orphaned:
-		return fmt.Errorf("%s: %w", c.Alias, ErrOrphaned)
 	}
-	if err := s.start(c.Alias, sess); err != nil {
+	if err := s.start(sess, argv); err != nil {
 		return &startError{c.Alias, err}
 	}
 	sess.Ended, sess.ExitCode = false, 0
@@ -77,14 +71,11 @@ func (s *sessions) closeCurrent() *Session {
 	return sess
 }
 
-// start runs sess's process, replacing any previous one.
-func (s *sessions) start(alias string, sess *Session) error {
-	if s.command == nil {
+// start runs argv as sess's process, replacing any previous one; nil argv
+// starts none.
+func (s *sessions) start(sess *Session, argv []string) error {
+	if argv == nil {
 		return nil
-	}
-	argv, err := s.command(alias, sess.Launch)
-	if err != nil {
-		return err
 	}
 	w, h := s.size()
 	r, err := startRunner(argv, w, h, s.scrollback, sess, s.ev)

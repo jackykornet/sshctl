@@ -237,6 +237,8 @@ func TestCloseTabConfirmsOnlyWhenLive(t *testing.T) {
 
 func TestEnterOnOrphanedConnectionShowsError(t *testing.T) {
 	m := newTestModel(t, 80, 10)
+	f := m.opts.Catalog.(*fakeCatalog)
+	m.opts.Launch = &launches{conns: func() []Entry { return f.entries }}
 	m.st.SetCursor("old-box")
 	press(m, keyEnter)
 	if m.st.Active() != nil || !m.statusErr || !strings.Contains(m.status, "missing") {

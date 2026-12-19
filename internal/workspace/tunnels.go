@@ -10,6 +10,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/sshctl/sshctl/internal/launch"
 )
 
 // A tunnelRun is the background process that carries one Connection's
@@ -51,11 +52,8 @@ type tunnelExitedMsg struct {
 // tunnels owns every running tunnel: one process per Connection, in the
 // order they started, whatever Space the Connection is in.
 type tunnels struct {
-	ev *events
-	// command returns the argv for alias's tunnel; nil starts no process
-	// (layout tests).
-	command func(alias string, l Launch) ([]string, error)
-	runs    []*tunnelRun
+	ev   *events
+	runs []*tunnelRun
 }
 
 // get returns alias's tunnel, running or failed, or nil.
@@ -84,21 +82,13 @@ func (t *tunnels) count() int {
 	return n
 }
 
-// start runs c's Tunnels in the background, replacing any process its
-// tunnel had. A tunnel that cannot start is not listed.
-func (t *tunnels) start(c *Connection) error {
-	switch {
-	case c.Orphaned:
-		return fmt.Errorf("%s: %w", c.Alias, ErrOrphaned)
-	case len(c.Tunnels) == 0:
-		return fmt.Errorf("%s has no Tunnels", c.Alias)
-	}
+// start runs argv, which the Launch module gave for c's Tunnels, in the
+// background, replacing any process its tunnel had; nil argv starts none
+// (layout tests). A tunnel that cannot start is not listed.
+func (t *tunnels) start(c *Connection, argv []string) error {
 	var proc *tunnelProc
-	if t.command != nil {
-		argv, err := t.command(c.Alias, Launch{Kind: LaunchTunnel})
-		if err != nil {
-			return fmt.Errorf("%s: %w", c.Alias, err)
-		}
+	if argv != nil {
+		var err error
 		if proc, err = startTunnelProc(argv); err != nil {
 			return fmt.Errorf("%s: %w", c.Alias, err)
 		}
@@ -269,19 +259,17 @@ func (m *Model) toggleTunnel(alias string) tea.Cmd {
 }
 
 // startTunnel starts, or restarts, alias's Tunnels as they are saved now,
-// once its Network answers (whenReachable); when it does not, the tunnel is
-// listed as failed with the probe's error. It refuses a Connection that was
-// renamed or deleted, or has no Tunnels left, and leaves its tunnel as it
-// is, for x to stop.
+// once the Launch module accepts it and its Network answers (plan); when the
+// Network does not, the tunnel is listed as failed with the probe's error.
+// A Connection the module refuses, as one that was renamed or deleted or
+// has no Tunnels left, keeps its tunnel as it is, for x to stop.
 func (m *Model) startTunnel(alias string) tea.Cmd {
-	c := m.st.Get(alias)
-	if c == nil {
-		return m.setStatus(alias+" is no longer in the connection list; x stops its tunnel", true)
-	}
-	if len(c.Tunnels) == 0 {
-		return m.setStatus(alias+" has no Tunnels; x stops its tunnel", true)
-	}
-	return m.whenReachable(checkKey{kind: checkTunnel, alias: alias}, alias, func(m *Model, err error) tea.Cmd {
+	return m.plan(checkKey{kind: checkTunnel, alias: alias}, []string{alias}, Launch{Kind: LaunchTunnel}, func(m *Model, rs []LaunchResult) tea.Cmd {
+		err := rs[0].Err
+		var refusal *launch.Refusal
+		if errors.As(err, &refusal) {
+			return m.setStatus(tunnelHint(err), true)
+		}
 		// The list may have been reloaded while the probe ran.
 		c := m.st.Get(alias)
 		switch {
@@ -291,17 +279,14 @@ func (m *Model) startTunnel(alias string) tea.Cmd {
 			m.tunnels.fail(c, err.Error())
 			return m.setStatus(err.Error(), true)
 		}
-		return m.runTunnel(c)
+		return m.runTunnel(c, rs[0].Argv)
 	})
 }
 
-// runTunnel starts c's Tunnels, once its Network answered.
-func (m *Model) runTunnel(c *Connection) tea.Cmd {
+// runTunnel starts c's Tunnels with argv, once its Network answered.
+func (m *Model) runTunnel(c *Connection, argv []string) tea.Cmd {
 	alias := c.Alias
-	if err := m.tunnels.start(c); err != nil {
-		if errors.Is(err, ErrOrphaned) {
-			return m.setStatus(alias+" is missing from ssh_config", true)
-		}
+	if err := m.tunnels.start(c, argv); err != nil {
 		return m.setStatus(err.Error(), true)
 	}
 	return m.setStatus(fmt.Sprintf("%s: started %s", alias, plural(len(c.Tunnels), "tunnel")), false)
