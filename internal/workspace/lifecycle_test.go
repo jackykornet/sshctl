@@ -75,7 +75,9 @@ func TestReconnectRefusesLiveOrOrphanedSession(t *testing.T) {
 		t.Fatalf("reconnecting a live Session: err = %v calls = %v", err, r.calls)
 	}
 	pump(t, m, func() bool { return sess.Ended })
-	m.st.Reload(nil) // alpha's Host is gone; its open tab keeps it listed, orphaned
+	snap := m.st.Snapshot()
+	snap.Entries = nil // alpha's Host is gone; its open tab keeps it listed, orphaned
+	m.st.Apply(snap)
 	if err := m.sessions.reconnect(sess); !errors.Is(err, ErrOrphaned) || !sess.Ended || len(r.calls) != 1 {
 		t.Fatalf("reconnecting an orphaned Connection: err = %v ended = %v calls = %v", err, sess.Ended, r.calls)
 	}

@@ -174,12 +174,14 @@ func keyOf(r Row) rowKey {
 // Space's Connections keep their Sessions but are not listed.
 type State struct {
 	conns  map[string]*Connection
-	loaded map[string]bool // aliases returned by the last Reload
-	spaces []Space
+	loaded map[string]bool // aliases of the last Snapshot's entries
+	// snap is the last Snapshot applied (see Apply), as renaming a Space
+	// has changed it since. Its ActiveSpace and Collapsed are as loaded;
+	// space and collapsed are what the Workspace shows now.
+	snap Snapshot
 	// space is the active Space as Connections refer to it, "" for the
 	// default Space.
 	space     string
-	allGroups []Group         // every Space's stored Groups in the user's order
 	groups    []string        // the active Space's stored Groups in the user's order
 	collapsed map[string]bool // by catalog.CollapsedKey
 	// showUngrouped lists the ungrouped header even when it has no members,
@@ -192,22 +194,40 @@ type State struct {
 	filter string
 }
 
-// NewState builds a State from loaded entries, showing the default Space.
-func NewState(entries []Entry) *State {
+// NewState builds a State from the first Snapshot (see Apply), showing its
+// active Space with its collapsed Groups collapsed.
+func NewState(snap Snapshot) *State {
 	s := &State{conns: map[string]*Connection{}, collapsed: map[string]bool{}, active: map[string]string{}}
-	s.Reload(entries)
+	s.Apply(snap)
+	s.SetSpace(snap.ActiveSpace)
+	s.RestoreCollapsed(snap.Collapsed)
 	return s
 }
 
-// SetSpaces sets the stored Spaces, in the user's order. When the active
-// Space is no longer one of them, as when another terminal renamed or
-// deleted it, fallback becomes active ("" for the default Space).
-func (s *State) SetSpaces(spaces []Space, fallback string) {
-	s.spaces = slices.Clone(spaces)
-	if !slices.ContainsFunc(spaces, func(sp Space) bool { return spaceRef(sp) == s.space }) {
-		s.SetSpace(fallback)
+// Apply makes snap the State's Snapshot, as at startup and on every
+// reload. Its entries replace the loaded ones while every open Connection
+// keeps its Sessions: an open Connection that is no longer loaded becomes
+// orphaned, and the Active connection of a Space that moved to another
+// Space is Active there, unless that Space has an Active connection of its
+// own. The active Space and the collapsed Groups stay as they are, unless
+// the active Space is gone, as when another terminal renamed or deleted
+// it: then snap's ActiveSpace becomes active.
+func (s *State) Apply(snap Snapshot) {
+	snap.Spaces = slices.Clone(snap.Spaces)
+	snap.Groups = slices.Clone(snap.Groups)
+	s.snap = snap
+	s.reload(snap.Entries)
+	space := s.space
+	if !slices.ContainsFunc(snap.Spaces, func(sp Space) bool { return spaceRef(sp) == space }) {
+		space = snap.ActiveSpace
 	}
+	s.SetSpace(space)
 }
+
+// Snapshot returns the last Snapshot applied, as renaming a Space has
+// changed it since. Its ActiveSpace and Collapsed are as loaded; see Space
+// and CollapsedGroups for what the Workspace shows.
+func (s *State) Snapshot() Snapshot { return s.snap }
 
 // spaceRef returns how Connections refer to sp: "" for the default Space,
 // its name for any other (ADR-0005).
@@ -221,7 +241,7 @@ func spaceRef(sp Space) string {
 // SpaceRef returns how Connections refer to the Space with Space number n
 // ("" for the default Space), and whether one has it.
 func (s *State) SpaceRef(n int) (string, bool) {
-	sp, ok := catalog.Snapshot{Spaces: s.spaces}.SpaceNumbered(n)
+	sp, ok := s.snap.SpaceNumbered(n)
 	if !ok {
 		return "", false
 	}
@@ -233,7 +253,7 @@ func (s *State) ActiveSpaceName() string { return s.SpaceName(s.space) }
 
 // SpaceName returns the name of the Space ref ("" for the default Space).
 func (s *State) SpaceName(ref string) string {
-	for _, sp := range s.spaces {
+	for _, sp := range s.snap.Spaces {
 		if spaceRef(sp) == ref {
 			return sp.Name
 		}
@@ -252,7 +272,7 @@ func (s *State) OtherSpaceNumber(alias, last string) int {
 	if space == s.space {
 		return 0
 	}
-	for _, sp := range s.spaces {
+	for _, sp := range s.snap.Spaces {
 		if spaceRef(sp) == space {
 			return sp.Number
 		}
@@ -287,8 +307,8 @@ func (s *State) SpaceTabs() []SpaceTab {
 			live[c.Space] = true
 		}
 	}
-	tabs := make([]SpaceTab, len(s.spaces))
-	for i, sp := range s.spaces {
+	tabs := make([]SpaceTab, len(s.snap.Spaces))
+	for i, sp := range s.snap.Spaces {
 		ref := spaceRef(sp)
 		tabs[i] = SpaceTab{Name: sp.Name, Ref: ref, Number: sp.Number, Active: ref == s.space, Live: live[ref], Color: s.Color(ref, "")}
 	}
@@ -318,17 +338,17 @@ func (s *State) SpaceSlots() []SpaceTab {
 // active move with it. The default Space only changes its name, since
 // Connections refer to it as "".
 func (s *State) RenameSpace(old, name string) {
-	i := slices.IndexFunc(s.spaces, func(sp Space) bool { return sp.Name == old })
+	i := slices.IndexFunc(s.snap.Spaces, func(sp Space) bool { return sp.Name == old })
 	if i < 0 {
 		return
 	}
-	s.spaces[i].Name = name
-	if s.spaces[i].Default {
+	s.snap.Spaces[i].Name = name
+	if s.snap.Spaces[i].Default {
 		return
 	}
-	for j := range s.allGroups {
-		if s.allGroups[j].Space == old {
-			s.allGroups[j].Space = name
+	for j := range s.snap.Groups {
+		if s.snap.Groups[j].Space == old {
+			s.snap.Groups[j].Space = name
 		}
 	}
 	for _, c := range s.conns {
@@ -354,7 +374,7 @@ func (s *State) RenameSpace(old, name string) {
 // SpaceEmpty reports whether the Space ref ("" for the default Space) has
 // no stored Groups and no Connections.
 func (s *State) SpaceEmpty(ref string) bool {
-	for _, g := range s.allGroups {
+	for _, g := range s.snap.Groups {
 		if g.Space == ref {
 			return false
 		}
@@ -397,11 +417,8 @@ func (s *State) SetSpace(space string) {
 	s.fixCursor()
 }
 
-// Reload replaces the loaded entries while keeping every open Connection and its Sessions.
-// An open Connection that is no longer loaded becomes orphaned. The Active
-// connection of a Space that moved to another Space is Active there, unless
-// that Space has an Active connection of its own.
-func (s *State) Reload(entries []Entry) {
+// reload replaces the loaded entries; see Apply.
+func (s *State) reload(entries []Entry) {
 	loaded := map[string]bool{}
 	s.loaded = loaded
 	for _, e := range entries {
@@ -431,12 +448,6 @@ func (s *State) Reload(entries []Entry) {
 	s.fixCursor()
 }
 
-// SetGroups sets every Space's stored Groups, in the user's order.
-func (s *State) SetGroups(groups []Group) {
-	s.allGroups = slices.Clone(groups)
-	s.SetSpace(s.space)
-}
-
 // Groups returns every Group of the active Space in list order: the stored
 // Groups in the user's order, then any Group only a Connection names,
 // alphabetically.
@@ -460,33 +471,24 @@ func (s *State) GroupPosition(group string) int {
 
 // ResolveGroup turns what the user typed for a Group of the active Space
 // into its name; see ResolveGroupIn.
-func (s *State) ResolveGroup(input string) (group string, ok bool) {
+func (s *State) ResolveGroup(input string) (string, error) {
 	return s.ResolveGroupIn(s.space, input)
 }
 
 // ResolveGroupIn turns what the user typed for a Group of the Space ref
 // ("" for the default Space) into its name, by catalog.Snapshot.ResolveGroup:
-// a Group number within that Space (0 for ungrouped; ok is false when no
-// Group has it) or a name. A name no Group has is returned as typed, so
-// the caller can offer to create it.
-func (s *State) ResolveGroupIn(ref, input string) (group string, ok bool) {
-	group, err := s.catalogData().ResolveGroup(ref, input)
-	if errors.Is(err, catalog.ErrUnknownGroup) {
-		return input, true
-	}
-	return group, err == nil
-}
-
-// catalogData is the Spaces and Groups the State was given, as the
-// catalog's lookups read them.
-func (s *State) catalogData() catalog.Snapshot {
-	return catalog.Snapshot{Spaces: s.spaces, Groups: s.allGroups}
+// a Group number within that Space (0 for ungrouped) or a name. Its
+// refusal is the catalog's, which names the Space's Groups (ADR-0008): a
+// number no Group has is catalog.ErrUnknownGroupNumber, and a name no Group
+// has catalog.ErrUnknownGroup, so the caller can offer to create it.
+func (s *State) ResolveGroupIn(ref, input string) (string, error) {
+	return s.snap.ResolveGroup(ref, input)
 }
 
 // Color returns the Indicator color of the Space ref's Group group ("" for
 // ungrouped), resolved Group → Space → none by catalog.Snapshot.Color.
 func (s *State) Color(ref, group string) string {
-	return s.catalogData().Color(ref, group)
+	return s.snap.Color(ref, group)
 }
 
 // OwnColor returns the Indicator color the Space ref, or with group its
@@ -495,12 +497,8 @@ func (s *State) OwnColor(ref, group string) string {
 	if group == "" {
 		return s.Color(ref, "")
 	}
-	for _, g := range s.allGroups {
-		if g.Space == ref && g.Name == group {
-			return g.Color
-		}
-	}
-	return ""
+	g, _ := s.snap.Group(ref, group)
+	return g.Color
 }
 
 // OwnNetwork returns the Network the Space ref, or with group its Group,
@@ -508,19 +506,13 @@ func (s *State) OwnColor(ref, group string) string {
 // inherits.
 func (s *State) OwnNetwork(ref, group string) string {
 	if group == "" {
-		for _, sp := range s.spaces {
-			if spaceRef(sp) == ref {
-				return sp.Network
-			}
+		if i := slices.IndexFunc(s.snap.Spaces, func(sp Space) bool { return spaceRef(sp) == ref }); i >= 0 {
+			return s.snap.Spaces[i].Network
 		}
 		return ""
 	}
-	for _, g := range s.allGroups {
-		if g.Space == ref && g.Name == group {
-			return g.Network
-		}
-	}
-	return ""
+	g, _ := s.snap.Group(ref, group)
+	return g.Network
 }
 
 // ActiveColor returns the Indicator color the pane is framed in: the Active
@@ -535,15 +527,15 @@ func (s *State) ActiveColor() string {
 // SpaceGroups returns the stored Groups of the Space ref ("" for the
 // default Space) in the user's order.
 func (s *State) SpaceGroups(ref string) []string {
-	return s.catalogData().GroupNames(ref)
+	return s.snap.GroupNames(ref)
 }
 
 // ResolveSpace turns what the user typed for a Space, its Space number or
 // name, into how Connections refer to it ("" for the default Space), by
-// catalog.Snapshot.ResolveSpace. ok is false when there is no such Space.
-func (s *State) ResolveSpace(input string) (ref string, ok bool) {
-	ref, err := s.catalogData().ResolveSpace(input)
-	return ref, err == nil
+// catalog.Snapshot.ResolveSpace. Its refusal is the catalog's, which
+// names the Spaces there are (ADR-0008).
+func (s *State) ResolveSpace(input string) (string, error) {
+	return s.snap.ResolveSpace(input)
 }
 
 // HasGroup reports whether group is a Group the list shows.
@@ -610,25 +602,25 @@ func (s *State) CrossSpace() bool { return s.filter != "" && s.SeveralSpaces() }
 // SeveralSpaces reports whether there is more than the default Space, so
 // the Workspace shows the Space bar, names the active Space on the status
 // line and gives the form a Space field.
-func (s *State) SeveralSpaces() bool { return len(s.spaces) > 1 }
+func (s *State) SeveralSpaces() bool { return len(s.snap.Spaces) > 1 }
 
 func (s *State) crossSpaceRows() []Row {
 	spaceRank := map[string]int{}
-	for i, sp := range s.spaces {
+	for i, sp := range s.snap.Spaces {
 		spaceRank[spaceRef(sp)] = i
 	}
 	groupRank := map[[2]string]int{}
-	for i, g := range s.allGroups {
+	for i, g := range s.snap.Groups {
 		groupRank[[2]string{g.Space, g.Name}] = i
 	}
 	rank := func(c *Connection) int {
 		if c.Group == "" {
-			return len(s.allGroups) + 1 // ungrouped last
+			return len(s.snap.Groups) + 1 // ungrouped last
 		}
 		if r, ok := groupRank[[2]string{c.Space, c.Group}]; ok {
 			return r
 		}
-		return len(s.allGroups) // a Group only a Connection names
+		return len(s.snap.Groups) // a Group only a Connection names
 	}
 	var conns []*Connection
 	for _, c := range s.conns {

@@ -432,7 +432,7 @@ func actionTab(a Action) action {
 // bootstrapTab runs Bootstrap in a new tab of the Connection actionTab
 // would pick, and refuses at once, with no tab, while Bootstrap is off.
 func bootstrapTab(m *Model, msg tea.KeyPressMsg) tea.Cmd {
-	if err := m.features.Check(catalog.FeatureBootstrap); err != nil {
+	if err := m.st.Snapshot().Experimental.Check(catalog.FeatureBootstrap); err != nil {
 		return m.setStatus(err.Error(), true)
 	}
 	return actionTab(ActionBootstrap)(m, msg)
@@ -443,7 +443,7 @@ func bootstrapTab(m *Model, msg tea.KeyPressMsg) tea.Cmd {
 func (m *Model) helpText(b binding) string {
 	var off []string
 	for _, f := range b.features {
-		if !m.features.On(f) {
+		if !m.st.Snapshot().Experimental.On(f) {
 			off = append(off, f)
 		}
 	}
@@ -461,7 +461,7 @@ func (m *Model) helpText(b binding) string {
 // of none, it refuses at once, with no tab; with no repo set, the tab
 // itself asks for one.
 func provisionTab(m *Model, _ tea.KeyPressMsg) tea.Cmd {
-	if err := m.features.Check(catalog.FeatureProvision); err != nil {
+	if err := m.st.Snapshot().Experimental.Check(catalog.FeatureProvision); err != nil {
 		return m.setStatus(err.Error(), true)
 	}
 	target := m.moveTarget()

@@ -898,7 +898,7 @@ func (m *Model) sessionStatus() string {
 // statusKey is the end of sessionStatus: the key the active Space's new
 // tabs use, dim.
 func (m *Model) statusKey() string {
-	return dimStyle.Render(" · key: " + keyLabel(m.identities.SpaceIdentity(m.st.Space())))
+	return dimStyle.Render(" · key: " + keyLabel(m.st.Snapshot().SpaceIdentity(m.st.Space())))
 }
 
 // fit truncates or pads s to exactly w columns.
