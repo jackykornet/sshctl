@@ -502,10 +502,8 @@ func (s *State) OwnColor(ref, group string) string {
 // inherits.
 func (s *State) OwnNetwork(ref, group string) string {
 	if group == "" {
-		if i := slices.IndexFunc(s.snap.Spaces, func(sp Space) bool { return spaceRef(sp) == ref }); i >= 0 {
-			return s.snap.Spaces[i].Network
-		}
-		return ""
+		sp, _ := s.snap.Space(ref)
+		return sp.Network
 	}
 	g, _ := s.snap.Group(ref, group)
 	return g.Network

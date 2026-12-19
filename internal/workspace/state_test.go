@@ -737,3 +737,21 @@ func TestOtherSpaceNumber(t *testing.T) {
 		t.Errorf("from acme, loose is in Space %d, want 1", got)
 	}
 }
+
+func TestOwnNetworkIsWhatTheSpaceOrGroupStores(t *testing.T) {
+	s := NewState(Snapshot{
+		Spaces: []Space{{Name: "default", Default: true, Network: "office"}, {Name: "acme", Network: "vpn"}},
+		Groups: []Group{{Space: "acme", Name: "prod"}, {Space: "acme", Name: "lab", Network: "none"}},
+	})
+	for _, tc := range []struct{ ref, group, want string }{
+		{"", "", "office"},
+		{"acme", "", "vpn"},
+		{"acme", "prod", ""},
+		{"acme", "lab", "none"},
+		{"gone", "", ""},
+	} {
+		if got := s.OwnNetwork(tc.ref, tc.group); got != tc.want {
+			t.Errorf("OwnNetwork(%q, %q) = %q, want %q", tc.ref, tc.group, got, tc.want)
+		}
+	}
+}
