@@ -132,7 +132,7 @@ func TestPrefixCommandWorksWhileScrolledBack(t *testing.T) {
 }
 
 func TestEndedTabKeysWorkWhileScrolledBack(t *testing.T) {
-	ended := func(t *testing.T) (*Model, *recorder, *Session) {
+	ended := func(t *testing.T) (*Model, *catalogRecorder, *Session) {
 		m, r := newRecordingModel(t, []Entry{{Alias: "alpha"}})
 		press(m, keyEnter)
 		sess := m.st.Active().CurrentSession()

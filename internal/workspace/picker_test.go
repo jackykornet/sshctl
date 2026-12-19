@@ -6,15 +6,22 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/sshctl/sshctl/internal/config"
 )
 
 func TestPOpensThePickerAndEnterSwitchesToAnySpace(t *testing.T) {
-	f := spaceCatalog()
+	cfg := spaceConfig()
 	for i := 4; i <= 11; i++ {
-		f.spaces = append(f.spaces, Space{Name: fmt.Sprintf("s%d", i)})
+		n := i // s10 and s11 have no number: all 9 are taken
+		if n > config.MaxSpaces {
+			n = 0
+		}
+		cfg.Spaces = append(cfg.Spaces, config.Space{Name: fmt.Sprintf("s%d", i), Number: n})
 	}
-	f.entries = append(f.entries, Entry{Alias: "far", Space: "s11"})
-	m := newStoreModel(t, f)
+	cfg.Connections["far"] = config.Connection{Alias: "far", Space: "s11"}
+	c := newTestCatalog(t, spaceHosts+hostBlocks("far"), cfg)
+	m := newStoreModel(t, c)
 
 	press(m, text("P")...)
 	if m.picker() == nil {
@@ -33,16 +40,16 @@ func TestPOpensThePickerAndEnterSwitchesToAnySpace(t *testing.T) {
 	if got := aliases(m.st.Rows()); !reflect.DeepEqual(got, []string{"far"}) {
 		t.Errorf("s11 lists %v, want [far]", got)
 	}
-	if want := []string{"s11"}; !reflect.DeepEqual(f.activeSaves, want) {
-		t.Errorf("saved active Spaces %q, want %q", f.activeSaves, want)
+	if got := activeSpace(t, c); got != "s11" {
+		t.Errorf("saved active Space %q, want s11", got)
 	}
 }
 
 // A cursor past the last row (the rows shrank under it) names no Space, so
 // Enter neither switches nor reports a Space 0.
 func TestEnterPastTheLastPickerRowDoesNothing(t *testing.T) {
-	f := spaceCatalog()
-	m := newStoreModel(t, f)
+	c := newSpaceCatalog(t)
+	m := newStoreModel(t, c)
 	press(m, text("P")...)
 	p := m.picker()
 	p.cursor = 99
@@ -53,15 +60,16 @@ func TestEnterPastTheLastPickerRowDoesNothing(t *testing.T) {
 	if status, _ := p.status(); strings.Contains(status, "Space 0") {
 		t.Errorf("Enter past the last row said %q", status)
 	}
-	if len(f.activeSaves) != 0 {
-		t.Errorf("Enter past the last row saved active Spaces %q", f.activeSaves)
+	if got := activeSpace(t, c); got != "" {
+		t.Errorf("Enter past the last row saved the active Space %q", got)
 	}
 }
 
 func TestThePickerOpensOnTheActiveSpaceAndEscClosesIt(t *testing.T) {
-	f := spaceCatalog()
-	f.activeSpace = "globex"
-	m := newStoreModel(t, f)
+	cfg := spaceConfig()
+	cfg.ActiveSpace = "globex"
+	c := newTestCatalog(t, spaceHosts, cfg)
+	m := newStoreModel(t, c)
 	press(m, text("P")...)
 	if p := m.picker(); p == nil || p.cursor != 2 {
 		t.Fatalf("picker = %+v, want its cursor on globex (index 2)", p)
@@ -70,15 +78,16 @@ func TestThePickerOpensOnTheActiveSpaceAndEscClosesIt(t *testing.T) {
 	if m.mode.modal != nil {
 		t.Error("Esc did not close the picker")
 	}
-	if len(f.activeSaves) != 0 {
-		t.Errorf("closing the picker saved active Spaces %q", f.activeSaves)
+	if got := activeSpace(t, c); got != "globex" {
+		t.Errorf("closing the picker saved the active Space %q", got)
 	}
 }
 
 func TestThePickerAddsAndRenamesSpaces(t *testing.T) {
-	f := spaceCatalog()
-	f.activeSpace = "acme"
-	m := newStoreModel(t, f)
+	cfg := spaceConfig()
+	cfg.ActiveSpace = "acme"
+	c := newTestCatalog(t, spaceHosts, cfg)
+	m := newStoreModel(t, c)
 	press(m, text("P")...)
 
 	// On acme's row, which is in use, a takes the lowest free number.
@@ -117,14 +126,14 @@ func TestThePickerAddsAndRenamesSpaces(t *testing.T) {
 	if got := aliases(m.st.Rows()); !reflect.DeepEqual(got, []string{"db"}) {
 		t.Errorf("acme-corp lists %v, want [db]", got)
 	}
-	if want := []string{"add initech", "add hooli at 7", "rename acme→acme-corp"}; !reflect.DeepEqual(f.spaceOps, want) {
-		t.Errorf("Space calls = %v, want %v", f.spaceOps, want)
+	if got, want := storedSpaces(t, c), []string{"1 default", "2 acme-corp", "3 globex", "4 initech", "7 hooli"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("stored Spaces = %v, want %v", got, want)
 	}
 }
 
 func TestThePickerOnlyAddsOnAFreeRow(t *testing.T) {
-	f := spaceCatalog() // 1 default, 2 acme, 3 globex
-	m := newStoreModel(t, f)
+	c := newSpaceCatalog(t) // 1 default, 2 acme, 3 globex
+	m := newStoreModel(t, c)
 	press(m, text("P")...)
 	p := m.picker()
 	p.cursor = 4 // 5, free
@@ -141,18 +150,18 @@ func TestThePickerOnlyAddsOnAFreeRow(t *testing.T) {
 	if status, _ := p.status(); !strings.Contains(status, "no Space 5") {
 		t.Errorf("Enter on a free row says %q, want no Space 5", status)
 	}
-	if len(f.spaceOps) != 0 {
-		t.Errorf("keys on a free row called %v", f.spaceOps)
+	if got, want := storedSpaces(t, c), []string{"1 default", "2 acme", "3 globex"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("keys on a free row left Spaces %v, want %v", got, want)
 	}
 }
 
 func TestARefusedSpaceNameKeepsThePromptOpenWithTheReason(t *testing.T) {
-	f := spaceCatalog()
-	m := newStoreModel(t, f)
+	c := newSpaceCatalog(t)
+	m := newStoreModel(t, c)
 	press(m, text("P")...)
 	press(m, text("a")...)
 	press(m, text("42")...)
-	f.spaceErr = errors.New(`"42": a space name cannot be only digits`)
+	c.spaceErr = errors.New(`"42": a space name cannot be only digits`)
 	press(m, keyEnter)
 	in, ok := m.mode.modal.(*spaceInput)
 	if !ok || !strings.Contains(in.err, "only digits") {
@@ -165,9 +174,10 @@ func TestARefusedSpaceNameKeepsThePromptOpenWithTheReason(t *testing.T) {
 }
 
 func TestThePickerDeletesOnlyAnEmptySpaceOtherThanTheDefault(t *testing.T) {
-	f := spaceCatalog() // default (web, mine; Group prod), acme (db; Group data), globex (empty)
-	f.activeSpace = "globex"
-	m := newStoreModel(t, f)
+	cfg := spaceConfig() // default (web, mine; Group prod), acme (db; Group data), globex (empty)
+	cfg.ActiveSpace = "globex"
+	c := newTestCatalog(t, spaceHosts, cfg)
+	m := newStoreModel(t, c)
 	press(m, text("P")...)
 	p := m.picker()
 
@@ -179,17 +189,16 @@ func TestThePickerDeletesOnlyAnEmptySpaceOtherThanTheDefault(t *testing.T) {
 		{1, `"acme" still has groups data and connections db`},
 	}
 	for _, tt := range tests {
-		p.cursor = tt.cursor
-		f.spaceErr = errors.New(tt.want) // the catalog refuses, naming what is left
+		p.cursor = tt.cursor // the catalog refuses, naming what is left
 		press(m, text("d")...)
 		if status, _ := m.mode.modal.status(); m.mode.modal != p || !strings.Contains(status, tt.want) {
 			t.Errorf("d on Space %d: modal %T, status %q; want the picker saying %q without asking", tt.cursor+1, m.mode.modal, status, tt.want)
 		}
 	}
-	if want := []string{"delete default", "delete acme"}; !reflect.DeepEqual(f.spaceOps, want) {
-		t.Fatalf("Space calls = %v, want %v", f.spaceOps, want)
+	all := []string{"1 default", "2 acme", "3 globex"}
+	if got := storedSpaces(t, c); !reflect.DeepEqual(got, all) {
+		t.Fatalf("after the refusals, stored Spaces = %v, want %v", got, all)
 	}
-	f.spaceOps = nil
 
 	p.cursor = 2
 	press(m, text("d")...)
@@ -197,13 +206,13 @@ func TestThePickerDeletesOnlyAnEmptySpaceOtherThanTheDefault(t *testing.T) {
 		t.Fatalf("d on the empty globex: modal %#v, want it to ask", m.mode.modal)
 	}
 	press(m, text("n")...)
-	if m.mode.modal != p || len(f.spaceOps) != 0 {
-		t.Fatalf("n: modal %T, Space calls %v; want the picker back and nothing deleted", m.mode.modal, f.spaceOps)
+	if got := storedSpaces(t, c); m.mode.modal != p || !reflect.DeepEqual(got, all) {
+		t.Fatalf("n: modal %T, stored Spaces %v; want the picker back and nothing deleted", m.mode.modal, got)
 	}
 	press(m, text("d")...)
 	press(m, text("y")...)
-	if want := []string{"delete globex"}; !reflect.DeepEqual(f.spaceOps, want) {
-		t.Fatalf("Space calls = %v, want %v", f.spaceOps, want)
+	if got, want := storedSpaces(t, c), all[:2]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("stored Spaces = %v, want %v", got, want)
 	}
 	if got := len(m.st.SpaceTabs()); got != 2 || m.mode.modal != p || p.cursor != 2 {
 		t.Errorf("after deleting: %d Spaces, modal %T, cursor %d; want 2, the picker, cursor still on row 3", got, m.mode.modal, p.cursor)
@@ -217,8 +226,8 @@ func TestThePickerDeletesOnlyAnEmptySpaceOtherThanTheDefault(t *testing.T) {
 }
 
 func TestShiftArrowsMoveASpaceToTheNextNumber(t *testing.T) {
-	f := spaceCatalog() // 1 default, 2 acme, 3 globex
-	m := newStoreModel(t, f)
+	c := newSpaceCatalog(t) // 1 default, 2 acme, 3 globex
+	m := newStoreModel(t, c)
 	press(m, text("P")...)
 	p := m.picker()
 	p.cursor = 2
@@ -238,9 +247,19 @@ func TestShiftArrowsMoveASpaceToTheNextNumber(t *testing.T) {
 	press(m, keyShiftUp) // 1: nothing above it
 	p.cursor = 8
 	press(m, text("J")...) // 9 is free: nothing to move
-	if want := []string{"move globex 4", "move globex 3", "move globex 2"}; !reflect.DeepEqual(f.spaceOps, want) {
-		t.Errorf("Space calls = %v, want %v", f.spaceOps, want)
+	if got, want := storedSpaces(t, c), []string{"1 default", "2 globex", "3 acme"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("stored Spaces = %v, want %v", got, want)
 	}
+}
+
+// storedSpaces is the Spaces c has stored, as "number name".
+func storedSpaces(t *testing.T, c *testCatalog) []string {
+	t.Helper()
+	var out []string
+	for _, s := range c.config(t).Spaces {
+		out = append(out, fmt.Sprintf("%d %s", s.Number, s.Name))
+	}
+	return out
 }
 
 // slotNames is the names of Spaces 1-3, "" for a free number.
@@ -271,16 +290,16 @@ func TestSpacePickerGolden(t *testing.T) {
 }
 
 func TestThePickerRenamesAndMovesTheDefaultSpace(t *testing.T) {
-	f := spaceCatalog() // default (web, mine), acme, globex
-	m := newStoreModel(t, f)
+	c := newSpaceCatalog(t) // default (web, mine), acme, globex
+	m := newStoreModel(t, c)
 	press(m, text("P")...)
 	press(m, text("e")...)
 	press(m, keyClear)
 	press(m, text("home")...)
 	press(m, keyEnter)
 	press(m, text("J")...)
-	if want := []string{"rename default→home", "move home 2"}; !reflect.DeepEqual(f.spaceOps, want) {
-		t.Fatalf("Space calls = %v, want %v", f.spaceOps, want)
+	if got, want := storedSpaces(t, c), []string{"1 acme", "2 home", "3 globex"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("stored Spaces = %v, want %v", got, want)
 	}
 	tab := m.st.SpaceSlots()[1]
 	if tab.Name != "home" || !tab.Active || m.picker().cursor != 1 {

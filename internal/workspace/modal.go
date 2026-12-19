@@ -81,7 +81,7 @@ func (m *Model) paneModal() paneModal {
 }
 
 func (f *connForm) renderPane(m *Model, w, h int) []string {
-	return f.render(w, h, m.spaceNames(), f.groups(m.st), m.features.On(catalog.FeatureBootstrap), m.opts.CommandNames)
+	return f.render(w, h, m.spaceNames(), f.groups(m.st), m.st.Snapshot().Experimental.On(catalog.FeatureBootstrap), m.opts.CommandNames)
 }
 
 // confirm returns the open confirmation, or nil.

@@ -3,11 +3,13 @@ package workspace
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/sshctl/sshctl/internal/catalog"
+	"github.com/sshctl/sshctl/internal/network"
 	"github.com/sshctl/sshctl/internal/openssh"
 )
 
@@ -28,12 +30,14 @@ type Options struct {
 	// Catalog loads and saves Connections and the Workspace's saved state.
 	// It is required.
 	Catalog Catalog
-	// Command returns the command line for a new Session of alias that runs
-	// what l says: ssh or one of sshctl's own
-	// Actions. It is called each time a tab opens or reconnects, so it can
-	// use the Selected identity at that moment. When nil, Sessions get no
-	// process (used by layout tests).
-	Command         func(alias string, l Launch) ([]string, error)
+	// Launch plans every Launch: a new tab or reconnect (ssh or one of
+	// sshctl's own Actions), a Group's tabs and a Tunnel start. It refuses
+	// what cannot start and probes the Networks (ADR-0014) the rest need;
+	// the Workspace waits for it off the Bubble Tea loop. It is asked each
+	// time, so a Launch uses the config, such as the Selected identity, as
+	// it is then. When nil, Sessions and tunnels get no process (used by
+	// layout tests: no ssh runs and no probe reaches the network).
+	Launch          Launcher
 	PrefixKey       string
 	ListWidth       int
 	ScrollbackLines int
@@ -62,13 +66,6 @@ type Options struct {
 	// update.Interval. When nil (workspace.updateCheck is false), there is
 	// no check and no update is shown. Tests never reach the network.
 	Latest func() (string, error)
-	// Network returns the check of the Network (ADR-0014) alias needs, and
-	// false when none applies, as while the Experimental feature is off.
-	// Every tab that opens or reconnects, and every tunnel that starts, waits
-	// for its probe, which runs off the Bubble Tea loop; when it does not
-	// answer, no tab opens and the tunnel fails with its error. When nil,
-	// nothing is checked (tests: no probe reaches the network).
-	Network func(alias string) (NetworkCheck, bool)
 }
 
 type focus int
@@ -87,18 +84,9 @@ type hideSpaceNoteMsg struct{ id int }
 type Model struct {
 	opts Options
 	st   *State
-	// identities holds the Snapshot's Selected identities, global and per
-	// Space, for the status line's key (see selectedIdentities).
-	identities Snapshot
-	// features says which Experimental features are on, as of the last
-	// Snapshot.
-	features catalog.Experimental
-	// networks are the Networks of the last Snapshot, which the Network
-	// prompt offers.
-	networks []catalog.Network
-	// checks are the Network probes in flight, by what waits for them,
-	// with each probe's id; checkSeq numbers them.
-	checks   map[checkKey]int
+	// checks are the Network probes in flight, by what waits for them;
+	// checkSeq numbers them.
+	checks   map[checkKey]check
 	checkSeq int
 	ev       *events
 	sessions *sessions
@@ -166,21 +154,16 @@ func New(opts Options) (*Model, error) {
 	if err != nil {
 		return nil, err
 	}
-	st := NewState(snap.Entries)
-	st.SetSpaces(snap.Spaces, snap.ActiveSpace)
-	st.SetGroups(snap.Groups)
-	st.SetSpace(snap.ActiveSpace)
-	st.RestoreCollapsed(snap.Collapsed)
-	m := &Model{opts: opts, st: st, endpoints: map[string]endpoint{}, identities: selectedIdentities(snap), features: snap.Experimental, networks: snap.Networks, checks: map[checkKey]int{}, ev: newEvents()}
+	st := NewState(snap)
+	m := &Model{opts: opts, st: st, endpoints: map[string]endpoint{}, checks: map[checkKey]check{}, ev: newEvents()}
 	m.sessions = &sessions{
 		st:         st,
 		ev:         m.ev,
-		command:    opts.Command,
 		scrollback: opts.ScrollbackLines,
 		size:       m.paneSize,
 		runners:    map[*Session]*runner{},
 	}
-	m.tunnels = &tunnels{ev: m.ev, command: opts.Command}
+	m.tunnels = &tunnels{ev: m.ev}
 	m.tunnelCursor = -1
 	if opts.Notice != "" {
 		m.status = opts.Notice
@@ -241,9 +224,9 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 		return m.ev.listen()
 	case sessionEndedMsg:
 		m.takeActivity() // its last output may not have been redrawn yet
-		if m.sessions.ended(msg) && msg.sess.Action != "" && msg.code == 0 {
+		if m.sessions.ended(msg) && msg.sess.Action() != "" && msg.code == 0 {
 			// An Action may have rewritten the Connection's Host block.
-			return tea.Batch(m.reload("", string(msg.sess.Action)+" finished; connection list refreshed"), m.ev.listen())
+			return tea.Batch(m.reload("", msg.sess.Action()+" finished; connection list refreshed"), m.ev.listen())
 		}
 		return m.ev.listen()
 	case tunnelExitedMsg:
@@ -477,7 +460,7 @@ func (m *Model) openOrSwitch(c *Connection) tea.Cmd {
 		m.focus = focusPane
 		return saved
 	}
-	return tea.Batch(saved, m.open(c.Alias, Launch{}))
+	return tea.Batch(saved, m.open(c.Alias, LaunchShell))
 }
 
 // showSpaceOf makes c's Space the active Space when the filter or the
@@ -493,11 +476,12 @@ func (m *Model) showSpaceOf(c *Connection) tea.Cmd {
 	return cmd
 }
 
-// open starts a new Session (tab) for alias running what l says, once its
-// Network answers (whenReachable), and shows any error on the status line.
+// open starts a new Session (tab) for alias running what l says, once the
+// Launch module accepts it and its Network answers (plan), and shows any
+// error on the status line.
 func (m *Model) open(alias string, l Launch) tea.Cmd {
-	return m.whenReachable(checkKey{kind: checkTab, alias: alias, launch: l}, alias, orRefuse(func(m *Model) tea.Cmd {
-		if err := m.openSession(alias, l); err != nil {
+	return m.plan(checkKey{kind: checkTab, alias: alias, launch: l}, []string{alias}, l, orRefuse(func(m *Model, argv []string) tea.Cmd {
+		if err := m.openSession(alias, l, argv); err != nil {
 			return m.setStatus(err.Error(), true)
 		}
 		if c := m.st.Get(alias); c != nil && c.Space != m.st.Space() {
@@ -507,19 +491,16 @@ func (m *Model) open(alias string, l Launch) tea.Cmd {
 	}))
 }
 
-// openSession starts a new Session (tab) for alias. When the Session cannot
-// start, the Connection is left as it was and the error is a *startError.
-// A History error is returned with the Session left running.
-func (m *Model) openSession(alias string, l Launch) error {
+// openSession starts a new Session (tab) for alias running argv. When the
+// Session cannot start, the Connection is left as it was and the error is a
+// *startError. A History error is returned with the Session left running.
+func (m *Model) openSession(alias string, l Launch, argv []string) error {
 	c := m.st.Get(alias)
 	first := c != nil && !c.Open()
 	// A tab whose Network answered after the user switched Space opens
 	// in its own Space and leaves focus and scrolling here alone.
 	here := c == nil || c.Space == m.st.Space()
-	if _, err := m.sessions.open(alias, l); err != nil {
-		if errors.Is(err, ErrOrphaned) {
-			return errors.New(alias + " is missing from ssh_config")
-		}
+	if _, err := m.sessions.open(alias, l, argv); err != nil {
 		if m.st.Active() == nil {
 			m.focus = focusList
 		}
@@ -563,7 +544,17 @@ func (m *Model) openGroup() tea.Cmd {
 	// answers for every one of them.
 	space := m.st.Space()
 	key := checkKey{kind: checkGroup, alias: catalog.CollapsedKey(space, group)}
-	return m.whenReachable(key, members[0].Alias, orRefuse(func(m *Model) tea.Cmd {
+	aliases := make([]string, len(members))
+	for i, c := range members {
+		aliases[i] = c.Alias
+	}
+	return m.plan(key, aliases, LaunchShell, func(m *Model, rs []LaunchResult) tea.Cmd {
+		for _, r := range rs {
+			var down *network.DownError
+			if errors.As(r.Err, &down) {
+				return m.setStatus(r.Err.Error(), true)
+			}
+		}
 		if m.st.Space() != space {
 			return m.setStatus("group "+group+" not opened: the Space changed while its network was checked", true)
 		}
@@ -572,18 +563,28 @@ func (m *Model) openGroup() tea.Cmd {
 		if len(members) == 0 {
 			return m.setStatus("nothing to open in group "+group, false)
 		}
-		return m.openMembers(group, members)
-	}))
+		return m.openMembers(group, members, rs)
+	})
 }
 
-// openMembers opens a Session for each of group's members, as openGroup
-// says.
-func (m *Model) openMembers(group string, members []*Connection) tea.Cmd {
+// openMembers opens a Session for each of group's members that rs, the
+// Launch's results, has an argv for, as openGroup says; a refused member
+// fails as one that could not start.
+func (m *Model) openMembers(group string, members []*Connection, rs []LaunchResult) tea.Cmd {
 	var opened []string
 	var failed []*startError
 	var other error // e.g. a History error; the Session still opened
 	for _, member := range members {
-		err := m.openSession(member.Alias, Launch{})
+		i := slices.IndexFunc(rs, func(r LaunchResult) bool { return r.Alias == member.Alias })
+		if i < 0 {
+			continue // joined the Group while its Network was checked
+		}
+		err := rs[i].Err
+		if err != nil {
+			err = &startError{member.Alias, err}
+		} else {
+			err = m.openSession(member.Alias, LaunchShell, rs[i].Argv)
+		}
 		var se *startError
 		switch {
 		case errors.As(err, &se):
@@ -641,31 +642,23 @@ func plural(n int, noun string) string {
 }
 
 // reconnect starts a new process in the current tab after its Session
-// ended, once its Network answers (whenReachable).
+// ended, once the Launch module accepts it and its Network answers (plan).
 func (m *Model) reconnect() tea.Cmd {
 	c := m.st.Active()
 	if c == nil || !c.CurrentSession().Ended {
 		return nil
 	}
 	sess := c.CurrentSession()
-	return m.whenReachable(checkKey{kind: checkTab, alias: c.Alias, sess: sess}, c.Alias, orRefuse(func(m *Model) tea.Cmd {
+	return m.plan(checkKey{kind: checkTab, alias: c.Alias, sess: sess}, []string{c.Alias}, sess.Launch, orRefuse(func(m *Model, argv []string) tea.Cmd {
 		if m.st.connectionOf(sess) == nil {
 			return nil // the tab was closed while its Network was checked
 		}
-		return m.reconnectSession(c, sess)
-	}))
-}
-
-// reconnectSession starts a new process in c's ended Session sess.
-func (m *Model) reconnectSession(c *Connection, sess *Session) tea.Cmd {
-	if err := m.sessions.reconnect(sess); err != nil {
-		if errors.Is(err, ErrOrphaned) {
-			return m.setStatus(c.Alias+" is missing from ssh_config", true)
+		if err := m.sessions.reconnect(sess, argv); err != nil {
+			return m.setStatus(err.Error(), true)
 		}
-		return m.setStatus(err.Error(), true)
-	}
-	m.stopScroll()
-	return nil
+		m.stopScroll()
+		return nil
+	}))
 }
 
 func (m *Model) closeTab() tea.Cmd {
@@ -719,23 +712,12 @@ func (m *Model) reload(alias, status string) tea.Cmd {
 	if err != nil {
 		return m.setStatus("reload: "+err.Error(), true)
 	}
-	m.st.Reload(snap.Entries)
+	m.st.Apply(snap)
 	clear(m.endpoints) // ssh_config may have changed
-	m.st.SetSpaces(snap.Spaces, snap.ActiveSpace)
-	m.st.SetGroups(snap.Groups)
-	m.identities = selectedIdentities(snap)
-	m.features = snap.Experimental
-	m.networks = snap.Networks
 	if alias != "" {
 		m.st.SetCursor(alias)
 	}
 	return m.setStatus(status, false)
-}
-
-// selectedIdentities is the part of snap that says which key each
-// Space's Connections use.
-func selectedIdentities(snap Snapshot) Snapshot {
-	return Snapshot{Identity: snap.Identity, SpaceIdentities: snap.SpaceIdentities}
 }
 
 // switchSpace makes the Space with Space number n the active Space; see
@@ -839,9 +821,12 @@ func (m *Model) startMove() tea.Cmd {
 // on that group's header.
 func (m *Model) moveTo(alias, group string) tea.Cmd {
 	typed := strings.TrimSpace(group)
-	group, ok := m.st.ResolveGroup(typed)
-	if !ok {
-		return m.setStatus("no group number "+typed, true)
+	group, err := m.st.ResolveGroup(typed)
+	if errors.Is(err, catalog.ErrUnknownGroup) {
+		group, err = typed, nil // asked to create below
+	}
+	if err != nil {
+		return m.setStatus(err.Error(), true)
 	}
 	c := m.st.Get(alias)
 	if c == nil || c.Group == group {

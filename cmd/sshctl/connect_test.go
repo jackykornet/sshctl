@@ -189,3 +189,19 @@ func TestRemoteCommandExitCode(t *testing.T) {
 		})
 	}
 }
+
+// An Orphaned connection is refused before ssh starts, as every Launch is.
+func TestConnectRefusesAnOrphanedConnection(t *testing.T) {
+	cfg := config.New()
+	cfg.Connections["gone"] = config.Connection{Alias: "gone"}
+	a, _ := cliTree(t, "Host web01\n", cfg, "")
+	a.runSSH = func(_ context.Context, argv []string, _ io.Writer) error {
+		t.Errorf("ssh ran %v", argv)
+		return nil
+	}
+	for _, args := range [][]string{{"gone"}, {"-c", "gone"}} {
+		if err := a.execute(args); err == nil || err.Error() != "gone is missing from ssh_config" {
+			t.Errorf("sshctl %s = %v, want the Orphaned refusal", strings.Join(args, " "), err)
+		}
+	}
+}

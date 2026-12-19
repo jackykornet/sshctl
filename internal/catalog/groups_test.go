@@ -1,17 +1,19 @@
-package catalog
+package catalog_test
 
 import (
 	"errors"
 	"slices"
 	"testing"
 
+	. "github.com/sshctl/sshctl/internal/catalog"
+	"github.com/sshctl/sshctl/internal/catalog/catalogtest"
 	"github.com/sshctl/sshctl/internal/config"
 )
 
 // groupNames lists the Snapshot's Groups by name, in order.
-func groupNames(t *testing.T, tr *tree) []string {
+func groupNames(t *testing.T, tr *catalogtest.Tree) []string {
 	t.Helper()
-	snap, err := tr.cat.Snapshot()
+	snap, err := tr.Catalog.Snapshot()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,9 +25,9 @@ func groupNames(t *testing.T, tr *tree) []string {
 }
 
 func TestAddGroupAppendsAnEmptyGroup(t *testing.T) {
-	tr := newTree(t, true, "")
+	tr := catalogtest.NewTree(t, "", config.Config{})
 	for _, name := range []string{"prod", "staging"} {
-		if err := tr.cat.AddGroup("", name); err != nil {
+		if err := tr.Catalog.AddGroup("", name); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -35,8 +37,8 @@ func TestAddGroupAppendsAnEmptyGroup(t *testing.T) {
 }
 
 func TestAddGroupRefusesTakenAndInvalidNames(t *testing.T) {
-	tr := newTree(t, true, "")
-	if err := tr.cat.AddGroup("", "prod"); err != nil {
+	tr := catalogtest.NewTree(t, "", config.Config{})
+	if err := tr.Catalog.AddGroup("", "prod"); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
@@ -47,7 +49,7 @@ func TestAddGroupRefusesTakenAndInvalidNames(t *testing.T) {
 		{"12", config.ErrGroupName},
 		{"", config.ErrGroupName},
 	} {
-		if err := tr.cat.AddGroup("", tc.name); !errors.Is(err, tc.want) {
+		if err := tr.Catalog.AddGroup("", tc.name); !errors.Is(err, tc.want) {
 			t.Errorf("AddGroup(%q) = %v, want %v", tc.name, err, tc.want)
 		}
 	}
@@ -57,20 +59,19 @@ func TestAddGroupRefusesTakenAndInvalidNames(t *testing.T) {
 }
 
 func TestRenameGroupMovesMembersAndKeepsPositionAndCollapsed(t *testing.T) {
-	tr := newTree(t, true, "")
 	cfg := config.New()
 	cfg.Groups = []config.Group{{Name: "prod"}, {Name: "staging"}, {Name: "data"}}
 	cfg.Connections["web"] = config.Connection{Alias: "web", Description: "site", Group: "staging"}
 	cfg.Connections["db"] = config.Connection{Alias: "db", Group: "data"}
 	cfg.CollapsedGroups = []string{"staging", "data"}
-	tr.seed(t, cfg)
-	if err := tr.cat.RenameGroup("", "staging", "stage"); err != nil {
+	tr := catalogtest.NewTree(t, "", *cfg)
+	if err := tr.Catalog.RenameGroup("", "staging", "stage"); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := groupNames(t, tr), []string{"prod", "stage", "data"}; !slices.Equal(got, want) {
 		t.Errorf("groups = %v, want %v", got, want)
 	}
-	got := tr.config(t)
+	got := tr.Config(t)
 	if web := got.Connections["web"]; web.Group != "stage" || web.Description != "site" {
 		t.Errorf("web = %+v, want it moved to stage with its description", web)
 	}
@@ -85,22 +86,22 @@ func TestRenameGroupMovesMembersAndKeepsPositionAndCollapsed(t *testing.T) {
 // A Group's dotfiles setting is part of its record (ADR-0003): it follows a
 // rename and goes with a delete, so a new Group reusing the name starts unset.
 func TestGroupDotfilesFollowRenameAndGoWithDelete(t *testing.T) {
-	tr := newTree(t, true, "")
-	tr.addGroups(t, "prod", "data")
-	if err := tr.cat.SetGroupDotfiles("", "prod", "https://example.com/dots.git"); err != nil {
+	tr := catalogtest.NewTree(t, "", config.Config{})
+	addGroups(t, tr, "prod", "data")
+	if err := tr.Catalog.SetGroupDotfiles("", "prod", "https://example.com/dots.git"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tr.cat.SetGroupDotfiles("", "data", config.DotfilesNone); err != nil {
+	if err := tr.Catalog.SetGroupDotfiles("", "data", config.DotfilesNone); err != nil {
 		t.Fatal(err)
 	}
-	if err := tr.cat.RenameGroup("", "prod", "live"); err != nil {
+	if err := tr.Catalog.RenameGroup("", "prod", "live"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tr.cat.DeleteGroup("", "data"); err != nil {
+	if err := tr.Catalog.DeleteGroup("", "data"); err != nil {
 		t.Fatal(err)
 	}
-	tr.addGroups(t, "data")
-	snap, err := tr.cat.Snapshot()
+	addGroups(t, tr, "data")
+	snap, err := tr.Catalog.Snapshot()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,29 +112,29 @@ func TestGroupDotfilesFollowRenameAndGoWithDelete(t *testing.T) {
 }
 
 func TestDeleteGroupLeavesMembersUngroupedAndKeepsHostBlocks(t *testing.T) {
-	tr := newTree(t, true, "")
-	if err := tr.cat.AddGroup("", "prod"); err != nil {
+	tr := catalogtest.NewTree(t, "", config.Config{})
+	if err := tr.Catalog.AddGroup("", "prod"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tr.cat.AddGroup("", "data"); err != nil {
+	if err := tr.Catalog.AddGroup("", "data"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tr.cat.Save("", Spec{Alias: "api", Description: "API", Group: "prod", Managed: true, Host: Host{HostName: "h"}}); err != nil {
+	if err := tr.Catalog.Save("", Spec{Alias: "api", Description: "API", Group: "prod", Managed: true, Host: Host{HostName: "h"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := tr.cat.Save("", Spec{Alias: "tmp", Group: "prod", Managed: true, Host: Host{HostName: "t"}}); err != nil {
+	if err := tr.Catalog.Save("", Spec{Alias: "tmp", Group: "prod", Managed: true, Host: Host{HostName: "t"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := tr.cat.SetCollapsed([]string{"prod", "data"}); err != nil {
+	if err := tr.Catalog.SetCollapsed([]string{"prod", "data"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := tr.cat.DeleteGroup("", "prod"); err != nil {
+	if err := tr.Catalog.DeleteGroup("", "prod"); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := groupNames(t, tr), []string{"data"}; !slices.Equal(got, want) {
 		t.Errorf("groups = %v, want %v", got, want)
 	}
-	got := tr.config(t)
+	got := tr.Config(t)
 	if api := got.Connections["api"]; api.Group != "" || api.Description != "API" {
 		t.Errorf("api = %+v, want it ungrouped keeping its description", api)
 	}
@@ -143,10 +144,10 @@ func TestDeleteGroupLeavesMembersUngroupedAndKeepsHostBlocks(t *testing.T) {
 	if want := []string{"data"}; !slices.Equal(got.CollapsedGroups, want) {
 		t.Errorf("collapsed = %v, want %v", got.CollapsedGroups, want)
 	}
-	if hosts := tr.hosts(t); len(hosts) != 2 {
+	if hosts := tr.ManagedHosts(t); len(hosts) != 2 {
 		t.Errorf("Host blocks = %v, want api and tmp kept", hosts)
 	}
-	if err := tr.cat.DeleteGroup("", "prod"); !errors.Is(err, ErrUnknownGroup) {
+	if err := tr.Catalog.DeleteGroup("", "prod"); !errors.Is(err, ErrUnknownGroup) {
 		t.Errorf("deleting prod again = %v, want ErrUnknownGroup", err)
 	}
 }
@@ -163,11 +164,10 @@ func TestMoveGroupSetsItsPosition(t *testing.T) {
 		{"c", 2, []string{"a", "c", "b", "d"}},
 		{"b", 2, []string{"a", "b", "c", "d"}},
 	} {
-		tr := newTree(t, true, "")
 		cfg := config.New()
 		cfg.Groups = []config.Group{{Name: "a"}, {Name: "b"}, {Name: "c"}, {Name: "d"}}
-		tr.seed(t, cfg)
-		if err := tr.cat.MoveGroup("", tc.name, tc.position); err != nil {
+		tr := catalogtest.NewTree(t, "", *cfg)
+		if err := tr.Catalog.MoveGroup("", tc.name, tc.position); err != nil {
 			t.Fatal(err)
 		}
 		if got := groupNames(t, tr); !slices.Equal(got, tc.want) {
@@ -177,15 +177,14 @@ func TestMoveGroupSetsItsPosition(t *testing.T) {
 }
 
 func TestMoveGroupRefusesUnknownGroupAndPositionOutOfRange(t *testing.T) {
-	tr := newTree(t, true, "")
 	cfg := config.New()
 	cfg.Groups = []config.Group{{Name: "a"}, {Name: "b"}}
-	tr.seed(t, cfg)
-	if err := tr.cat.MoveGroup("", "x", 1); !errors.Is(err, ErrUnknownGroup) {
+	tr := catalogtest.NewTree(t, "", *cfg)
+	if err := tr.Catalog.MoveGroup("", "x", 1); !errors.Is(err, ErrUnknownGroup) {
 		t.Errorf("MoveGroup(x) = %v, want ErrUnknownGroup", err)
 	}
 	for _, pos := range []int{0, 3, -1} {
-		if err := tr.cat.MoveGroup("", "a", pos); !errors.Is(err, ErrGroupPosition) {
+		if err := tr.Catalog.MoveGroup("", "a", pos); !errors.Is(err, ErrGroupPosition) {
 			t.Errorf("MoveGroup(a, %d) = %v, want ErrGroupPosition", pos, err)
 		}
 	}
@@ -195,15 +194,15 @@ func TestMoveGroupRefusesUnknownGroupAndPositionOutOfRange(t *testing.T) {
 }
 
 func TestSaveRefusesAGroupWithNoRecord(t *testing.T) {
-	tr := newTree(t, true, "Host mine\n  HostName m\n")
-	err := tr.cat.Save("", Spec{Alias: "api", Group: "nowhere", Managed: true, Host: Host{HostName: "h"}})
+	tr := catalogtest.NewTree(t, "Host mine\n  HostName m\n", config.Config{})
+	err := tr.Catalog.Save("", Spec{Alias: "api", Group: "nowhere", Managed: true, Host: Host{HostName: "h"}})
 	if !errors.Is(err, ErrUnknownGroup) {
 		t.Fatalf("Save into an unknown group = %v, want ErrUnknownGroup", err)
 	}
-	if _, ok := tr.hosts(t)["api"]; ok {
+	if _, ok := tr.ManagedHosts(t)["api"]; ok {
 		t.Error("a refused Save wrote api's Host block")
 	}
-	if err := tr.cat.Save("mine", Spec{Alias: "mine", Description: "laptop", Group: "nowhere"}); !errors.Is(err, ErrUnknownGroup) {
+	if err := tr.Catalog.Save("mine", Spec{Alias: "mine", Description: "laptop", Group: "nowhere"}); !errors.Is(err, ErrUnknownGroup) {
 		t.Fatalf("Save of metadata into an unknown group = %v, want ErrUnknownGroup", err)
 	}
 	if got := groupNames(t, tr); len(got) != 0 {
@@ -212,10 +211,9 @@ func TestSaveRefusesAGroupWithNoRecord(t *testing.T) {
 }
 
 func TestRenameGroupRefusesUnknownTakenAndInvalidNames(t *testing.T) {
-	tr := newTree(t, true, "")
 	cfg := config.New()
 	cfg.Groups = []config.Group{{Name: "prod"}, {Name: "staging"}}
-	tr.seed(t, cfg)
+	tr := catalogtest.NewTree(t, "", *cfg)
 	for _, tc := range []struct {
 		old, name string
 		want      error
@@ -225,7 +223,7 @@ func TestRenameGroupRefusesUnknownTakenAndInvalidNames(t *testing.T) {
 		{"prod", "42", config.ErrGroupName},
 		{"prod", "", config.ErrGroupName},
 	} {
-		if err := tr.cat.RenameGroup("", tc.old, tc.name); !errors.Is(err, tc.want) {
+		if err := tr.Catalog.RenameGroup("", tc.old, tc.name); !errors.Is(err, tc.want) {
 			t.Errorf("RenameGroup(%q, %q) = %v, want %v", tc.old, tc.name, err, tc.want)
 		}
 	}

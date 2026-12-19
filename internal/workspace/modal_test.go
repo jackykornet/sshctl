@@ -6,6 +6,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/sshctl/sshctl/internal/config"
 )
 
 var keyEsc = tea.KeyPressMsg{Code: tea.KeyEscape}
@@ -22,9 +23,9 @@ var modals = []struct {
 	{"help", func(m *Model) { press(m, keyPrefix, text("?")[0]) }},
 }
 
-func newModalModel(t *testing.T) (*Model, *fakeCatalog) {
+func newModalModel(t *testing.T) (*Model, *testCatalog) {
 	t.Helper()
-	f := &fakeCatalog{entries: storeEntries()}
+	f := entriesCatalog(t, storeEntries(), config.Config{})
 	m := newStoreModel(t, f)
 	m.st.SetCursor("web")
 	return m, f
@@ -180,8 +181,8 @@ func TestAnyKeyClosesConfirmAndHelp(t *testing.T) {
 			if got := screen(m); got != before {
 				t.Fatalf("^B should close the %s\n--- want ---\n%s\n--- got ---\n%s", tt.name, before, got)
 			}
-			if len(f.deletes) != 0 {
-				t.Fatalf("deletes = %v", f.deletes)
+			if _, ok := f.spec(t, "web"); !ok {
+				t.Fatal("web was deleted")
 			}
 		})
 	}

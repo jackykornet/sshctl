@@ -1,9 +1,11 @@
-package catalog
+package catalog_test
 
 import (
 	"errors"
 	"testing"
 
+	. "github.com/sshctl/sshctl/internal/catalog"
+	"github.com/sshctl/sshctl/internal/catalog/catalogtest"
 	"github.com/sshctl/sshctl/internal/config"
 )
 
@@ -21,7 +23,6 @@ func TestColorResolvesGroupThenSpaceThenNone(t *testing.T) {
 		{"an unknown group color counts as none", "cyan", "pink", true, "cyan"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tr := newTree(t, true, "Host web\n")
 			cfg := config.New()
 			cfg.Spaces = append(cfg.Spaces, config.Space{Name: "acme", Number: 2, Color: tc.space})
 			cfg.Groups = []config.Group{{Name: "prod", Space: "acme", Color: tc.group}}
@@ -30,8 +31,8 @@ func TestColorResolvesGroupThenSpaceThenNone(t *testing.T) {
 				group = "prod"
 			}
 			cfg.Connections["web"] = config.Connection{Alias: "web", Space: "acme", Group: group}
-			tr.seed(t, cfg)
-			snap, err := tr.cat.Snapshot()
+			tr := catalogtest.NewTree(t, "Host web\n", *cfg)
+			snap, err := tr.Catalog.Snapshot()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -43,76 +44,76 @@ func TestColorResolvesGroupThenSpaceThenNone(t *testing.T) {
 }
 
 func TestSetGroupAndSpaceColorSaveAndClear(t *testing.T) {
-	tr := newTree(t, true, "")
-	if err := tr.cat.AddSpace("acme"); err != nil {
+	tr := catalogtest.NewTree(t, "", config.Config{})
+	if err := tr.Catalog.AddSpace("acme"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tr.cat.AddGroup("acme", "prod"); err != nil {
+	if err := tr.Catalog.AddGroup("acme", "prod"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tr.cat.SetGroupColor("acme", "prod", "red"); err != nil {
+	if err := tr.Catalog.SetGroupColor("acme", "prod", "red"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tr.cat.SetSpaceColor("acme", "cyan"); err != nil {
+	if err := tr.Catalog.SetSpaceColor("acme", "cyan"); err != nil {
 		t.Fatal(err)
 	}
-	cfg := tr.config(t)
+	cfg := tr.Config(t)
 	if g, s := cfg.Groups[0].Color, cfg.Spaces[1].Color; g != "red" || s != "cyan" {
 		t.Errorf("colors = %q, %q; want red, cyan", g, s)
 	}
-	if err := tr.cat.SetGroupColor("acme", "prod", ""); err != nil {
+	if err := tr.Catalog.SetGroupColor("acme", "prod", ""); err != nil {
 		t.Fatal(err)
 	}
-	if got := tr.config(t).Groups[0].Color; got != "" {
+	if got := tr.Config(t).Groups[0].Color; got != "" {
 		t.Errorf("cleared group color = %q", got)
 	}
-	if err := tr.cat.SetGroupColor("acme", "prod", "pink"); !errors.Is(err, config.ErrUnknownColor) {
+	if err := tr.Catalog.SetGroupColor("acme", "prod", "pink"); !errors.Is(err, config.ErrUnknownColor) {
 		t.Errorf("SetGroupColor(pink) = %v, want ErrUnknownColor", err)
 	}
-	if err := tr.cat.SetSpaceColor("acme", "#ff0000"); !errors.Is(err, config.ErrUnknownColor) {
+	if err := tr.Catalog.SetSpaceColor("acme", "#ff0000"); !errors.Is(err, config.ErrUnknownColor) {
 		t.Errorf("SetSpaceColor(#ff0000) = %v, want ErrUnknownColor", err)
 	}
-	if err := tr.cat.SetGroupColor("acme", "nope", "red"); !errors.Is(err, ErrUnknownGroup) {
+	if err := tr.Catalog.SetGroupColor("acme", "nope", "red"); !errors.Is(err, ErrUnknownGroup) {
 		t.Errorf("SetGroupColor(nope) = %v, want ErrUnknownGroup", err)
 	}
-	if err := tr.cat.SetSpaceColor("nope", "red"); !errors.Is(err, ErrUnknownSpace) {
+	if err := tr.Catalog.SetSpaceColor("nope", "red"); !errors.Is(err, ErrUnknownSpace) {
 		t.Errorf("SetSpaceColor(nope) = %v, want ErrUnknownSpace", err)
 	}
 }
 
 func TestColorsSurviveRenamingAndMovingAGroupOrSpace(t *testing.T) {
-	tr := newTree(t, true, "")
-	if err := tr.cat.AddSpace("acme"); err != nil {
+	tr := catalogtest.NewTree(t, "", config.Config{})
+	if err := tr.Catalog.AddSpace("acme"); err != nil {
 		t.Fatal(err)
 	}
 	for _, g := range []string{"prod", "dev"} {
-		if err := tr.cat.AddGroup("acme", g); err != nil {
+		if err := tr.Catalog.AddGroup("acme", g); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := tr.cat.SetGroupColor("acme", "prod", "red"); err != nil {
+	if err := tr.Catalog.SetGroupColor("acme", "prod", "red"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tr.cat.SetSpaceColor("acme", "yellow"); err != nil {
+	if err := tr.Catalog.SetSpaceColor("acme", "yellow"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tr.cat.SetSpaceColor("", "green"); err != nil {
+	if err := tr.Catalog.SetSpaceColor("", "green"); err != nil {
 		t.Fatal(err)
 	}
 	steps := []func() error{
-		func() error { return tr.cat.RenameGroup("acme", "prod", "live") },
-		func() error { return tr.cat.MoveGroup("acme", "live", 2) },
-		func() error { return tr.cat.RenameSpace("acme", "globex") },
-		func() error { return tr.cat.MoveSpace("globex", 5) },
-		func() error { return tr.cat.RenameSpace("default", "home") },
-		func() error { return tr.cat.MoveSpace("home", 3) },
+		func() error { return tr.Catalog.RenameGroup("acme", "prod", "live") },
+		func() error { return tr.Catalog.MoveGroup("acme", "live", 2) },
+		func() error { return tr.Catalog.RenameSpace("acme", "globex") },
+		func() error { return tr.Catalog.MoveSpace("globex", 5) },
+		func() error { return tr.Catalog.RenameSpace("default", "home") },
+		func() error { return tr.Catalog.MoveSpace("home", 3) },
 	}
 	for _, step := range steps {
 		if err := step(); err != nil {
 			t.Fatal(err)
 		}
 	}
-	snap, err := tr.cat.Snapshot()
+	snap, err := tr.Catalog.Snapshot()
 	if err != nil {
 		t.Fatal(err)
 	}

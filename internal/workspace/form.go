@@ -106,12 +106,12 @@ func (f *connForm) field(id fieldID) *formField {
 }
 
 // targetSpace returns the Space the form saves into, as Connections refer
-// to it: what the Space field names, or else the form's own Space. ok is
-// false when the Space field names no Space.
-func (f *connForm) targetSpace(st *State) (ref string, ok bool) {
+// to it: what the Space field names, or else the form's own Space. It
+// refuses, with the catalog's message, a Space field that names no Space.
+func (f *connForm) targetSpace(st *State) (string, error) {
 	fl := f.field(fieldSpace)
 	if fl == nil {
-		return f.space, true
+		return f.space, nil
 	}
 	return st.ResolveSpace(strings.TrimSpace(fl.value.String()))
 }
@@ -128,7 +128,7 @@ func (f *connForm) clearGroupIfSpaceChanged(fl *formField, before string) {
 // the Group numbers under its Group field; none while the Space field names
 // no Space.
 func (f *connForm) groups(st *State) []string {
-	if ref, ok := f.targetSpace(st); ok {
+	if ref, err := f.targetSpace(st); err == nil {
 		return st.SpaceGroups(ref)
 	}
 	return nil
@@ -265,7 +265,7 @@ func (f *connForm) keys() []boundKey {
 		keys = append(keys, on("ctrl+o", func(m *Model, _ tea.KeyPressMsg) tea.Cmd {
 			// While Bootstrap is off, nothing is saved and the form
 			// stays open, saying why.
-			if err := m.features.Check(catalog.FeatureBootstrap); err != nil {
+			if err := m.st.Snapshot().Experimental.Check(catalog.FeatureBootstrap); err != nil {
 				f.err = err.Error()
 				return nil
 			}
@@ -315,9 +315,9 @@ func (f *connForm) status() (string, bool) {
 // With bootstrap, a successful save then opens a Bootstrap tab for the
 // saved alias.
 func (m *Model) saveForm(f *connForm, bootstrap bool) tea.Cmd {
-	space, ok := f.targetSpace(m.st)
-	if !ok {
-		f.err = "no space " + strings.TrimSpace(f.field(fieldSpace).value.String())
+	space, err := f.targetSpace(m.st)
+	if err != nil {
+		f.err = err.Error()
 		return nil
 	}
 	f.space = space
@@ -329,9 +329,12 @@ func (m *Model) saveForm(f *connForm, bootstrap bool) tea.Cmd {
 		return nil
 	}
 	s.Tunnels = tunnels
-	group, ok := m.st.ResolveGroupIn(space, s.Group)
-	if !ok {
-		f.err = "no group number " + s.Group
+	group, err := m.st.ResolveGroupIn(space, s.Group)
+	if errors.Is(err, catalog.ErrUnknownGroup) {
+		group, err = s.Group, nil // Save refuses it, and the form offers to create it
+	}
+	if err != nil {
+		f.err = err.Error()
 		return nil
 	}
 	s.Group = group
@@ -379,7 +382,7 @@ func (m *Model) saveForm(f *connForm, bootstrap bool) tea.Cmd {
 		m.st.SetCursor(s.Alias)
 	}
 	if bootstrap {
-		return tea.Batch(cmd, m.open(s.Alias, Launch{Action: ActionBootstrap}))
+		return tea.Batch(cmd, m.open(s.Alias, ActionBootstrap))
 	}
 	return cmd
 }

@@ -1,15 +1,16 @@
 package workspace
 
 import (
-	"fmt"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/sshctl/sshctl/internal/catalog"
+	"github.com/sshctl/sshctl/internal/config"
 )
 
-var provisionLaunch = Launch{Action: ActionProvision}
+var provisionLaunch = ActionProvision
 
 func TestPrefixPProvisionsCursorConnectionAfterConfirming(t *testing.T) {
 	m, r := newRecordingModel(t, []Entry{{Alias: "alpha"}, {Alias: "beta"}})
@@ -27,18 +28,15 @@ func TestPrefixPProvisionsCursorConnectionAfterConfirming(t *testing.T) {
 		t.Fatalf("Command calls = %v, want [%v]", r.calls, want)
 	}
 	c := m.st.Active()
-	if c == nil || c.Alias != "beta" || len(c.Sessions) != 1 || c.Sessions[0].Action != ActionProvision {
+	if c == nil || c.Alias != "beta" || len(c.Sessions) != 1 || c.Sessions[0].Launch != ActionProvision {
 		t.Fatalf("active = %+v, want beta with one Provision tab", c)
 	}
 }
 
 func TestProvisionRefusedByGroupOpensNoTab(t *testing.T) {
-	m, r := newRecordingModel(t, []Entry{{Alias: "alpha", Group: "prod"}})
-	r.groups = []string{"prod"}
-	r.provision = map[string]error{
-		"alpha": fmt.Errorf("%w of group prod", catalog.ErrProvisionRefused),
-	}
-	m.reload("", "")
+	m, r := newRecordingTestModel(t, entriesCatalog(t, []Entry{{Alias: "alpha", Group: "prod"}}, config.Config{
+		Groups: []config.Group{{Name: "prod", Dotfiles: config.DotfilesNone}},
+	}))
 	m.st.SetCursor("alpha")
 	press(m, keyPrefix, text("p")[0])
 	if c := m.confirm(); c != nil {
@@ -54,8 +52,10 @@ func TestProvisionRefusedByGroupOpensNoTab(t *testing.T) {
 
 func TestProvisionWithoutDotfilesRepoStillOpensTab(t *testing.T) {
 	// The first-time repo prompt runs inside the tab.
-	m, r := newRecordingModel(t, []Entry{{Alias: "alpha"}})
-	r.provision = map[string]error{"alpha": catalog.ErrNoDotfiles}
+	m, r := newRecordingModel(t, []Entry{{Alias: "alpha"}}) // no dotfiles repo is set
+	if _, err := r.ProvisionRepo("alpha"); !errors.Is(err, catalog.ErrNoDotfiles) {
+		t.Fatalf("ProvisionRepo = %v, want %v", err, catalog.ErrNoDotfiles)
+	}
 	press(m, keyPrefix, text("p")[0])
 	press(m, text("y")...)
 	if want := []commandCall{{"alpha", provisionLaunch}}; !slices.Equal(r.calls, want) {
@@ -80,7 +80,7 @@ func TestProvisionTabAsksForRepoAndShowsExitCode(t *testing.T) {
 	press(m, keyPrefix, text("p")[0])
 	press(m, text("y")...)
 	sess := m.st.Active().CurrentSession()
-	if sess.Action != ActionProvision {
+	if sess.Launch != ActionProvision {
 		t.Fatalf("session = %+v, want a Provision tab", sess)
 	}
 	pump(t, m, func() bool { return strings.Contains(screen(m), "dotfiles repo for alpha:") })

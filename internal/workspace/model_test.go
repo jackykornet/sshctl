@@ -9,22 +9,22 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/sshctl/sshctl/internal/config"
 )
 
 var updateGolden = flag.Bool("update", false, "rewrite golden files")
 
 func newTestModel(t *testing.T, w, h int) *Model {
 	t.Helper()
-	m, err := New(Options{Catalog: &fakeCatalog{
-		entries: []Entry{
-			{Alias: "staging", Group: "web"},
-			{Alias: "prod-web", Description: "public site", Group: "web"},
-			{Alias: "db-main", Description: "postgres"},
-			{Alias: "old-box", Description: "retired", Orphaned: true},
-		},
-		groups:   []string{"web"},
-		identity: "/home/me/.ssh/id_ed25519",
-	}, Version: testVersion})
+	m, err := New(Options{Catalog: entriesCatalog(t, []Entry{
+		{Alias: "staging", Group: "web"},
+		{Alias: "prod-web", Description: "public site", Group: "web"},
+		{Alias: "db-main", Description: "postgres"},
+		{Alias: "old-box", Description: "retired", Orphaned: true},
+	}, config.Config{
+		Groups: []config.Group{{Name: "web"}},
+		State:  config.State{SelectedIdentity: "/home/me/.ssh/id_ed25519"},
+	}), Version: testVersion})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,6 +237,7 @@ func TestCloseTabConfirmsOnlyWhenLive(t *testing.T) {
 
 func TestEnterOnOrphanedConnectionShowsError(t *testing.T) {
 	m := newTestModel(t, 80, 10)
+	m.opts.Launch = newRealLaunch(m.opts.Catalog.(*testCatalog))
 	m.st.SetCursor("old-box")
 	press(m, keyEnter)
 	if m.st.Active() != nil || !m.statusErr || !strings.Contains(m.status, "missing") {

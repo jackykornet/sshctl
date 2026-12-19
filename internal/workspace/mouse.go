@@ -138,7 +138,7 @@ func (m *Model) clickTab(x int) tea.Cmd {
 		if sp.index == newTabSpan {
 			m.focus = focusPane // a new tab is for the Active connection
 			if bk, ok := findKey(m.contextKeys(inPrefix), "n"); ok {
-				cmd = bk.run(m, tea.KeyPressMsg{Code: 'n', Text: "n"})
+				cmd = m.runKey(bk, tea.KeyPressMsg{Code: 'n', Text: "n"})
 			}
 		} else {
 			m.st.SelectTabIndex(sp.index)

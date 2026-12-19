@@ -7,26 +7,26 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/sshctl/sshctl/internal/config"
 )
 
-var tunnelLaunch = Launch{Kind: LaunchTunnel}
+var tunnelLaunch = LaunchTunnel
 
 // newTunnelLayoutModel returns a w×h Workspace with no processes, whose
 // prod-web and db-main (default Space) and vps (Space 2) have Tunnels, and
 // whose tunnels have been started: vps's, then prod-web's and db-main's.
 func newTunnelLayoutModel(t *testing.T, w, h int) *Model {
 	t.Helper()
-	m, err := New(Options{Catalog: &fakeCatalog{
-		entries: []Entry{
-			{Alias: "staging", Group: "web"},
-			{Alias: "prod-web", Description: "public site", Group: "web", Tunnels: []Tunnel{panelTunnel}},
-			{Alias: "db-main", Description: "postgres", Tunnels: []Tunnel{{LocalPort: 5433, RemoteHost: "localhost", RemotePort: 5432}}},
-			{Alias: "vps", Space: "vps", Tunnels: []Tunnel{{Name: "panel", LocalPort: 8084, RemoteHost: "localhost", RemotePort: 8083}}},
-		},
-		groups:   []string{"web"},
-		spaces:   []Space{{Name: "vps"}},
-		identity: "/home/me/.ssh/id_ed25519",
-	}})
+	m, err := New(Options{Catalog: entriesCatalog(t, []Entry{
+		{Alias: "staging", Group: "web"},
+		{Alias: "prod-web", Description: "public site", Group: "web", Tunnels: []Tunnel{panelTunnel}},
+		{Alias: "db-main", Description: "postgres", Tunnels: []Tunnel{{LocalPort: 5433, RemoteHost: "localhost", RemotePort: 5432}}},
+		{Alias: "vps", Space: "vps", Tunnels: []Tunnel{{Name: "panel", LocalPort: 8084, RemoteHost: "localhost", RemotePort: 8083}}},
+	}, config.Config{
+		Spaces: []config.Space{{Name: "default", Number: 1, Default: true}, {Name: "vps", Number: 2}},
+		Groups: []config.Group{{Name: "web"}},
+		State:  config.State{SelectedIdentity: "/home/me/.ssh/id_ed25519"},
+	})})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,19 +78,21 @@ func newTunnelProcessModel(t *testing.T, s script) *Model {
 	if runtime.GOOS == "windows" && s.cmd == "" {
 		t.Skip("uses POSIX-only tools")
 	}
-	m, err := New(Options{
-		Catalog: &fakeCatalog{entries: tunnelEntries()},
-		Command: func(alias string, l Launch) ([]string, error) {
-			if l.Kind != LaunchTunnel {
-				t.Errorf("Command(%s, %+v), want a tunnel launch", alias, l)
-			}
-			return s.argv(alias), nil
-		},
-	})
+	f := entriesCatalog(t, tunnelEntries(), config.Config{})
+	l := newRealLaunch(f)
+	l.argv = s.argv
+	m, err := New(Options{Catalog: f, Launch: l})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(m.closeAll)
+	t.Cleanup(func() {
+		for _, c := range l.calls {
+			if c.launch != LaunchTunnel {
+				t.Errorf("Launch(%s, %+v), want a tunnel launch", c.alias, c.launch)
+			}
+		}
+	})
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 12})
 	return m
 }
@@ -315,7 +317,11 @@ func TestXOnATunnelRowStopsItAndRRestartsIt(t *testing.T) {
 func TestRRefusesATunnelWhoseConnectionIsGone(t *testing.T) {
 	m, r := newRecordingModel(t, tunnelEntries())
 	startTunnels(m, "web")
-	r.entries = []Entry{{Alias: "web2", Tunnels: []Tunnel{panelTunnel}}, {Alias: "db"}}
+	r.setHosts(t, hostBlocks("web2", "db")) // web renamed to web2 in another terminal
+	r.edit(t, func(c *config.Config) {
+		delete(c.Connections, "web")
+		c.Connections["web2"] = config.Connection{Alias: "web2", Tunnels: []Tunnel{panelTunnel}}
+	})
 	m.reload("", "")
 	m.st.SetCursor("web2")
 	press(m, text("j")...)
@@ -328,9 +334,9 @@ func TestRRefusesATunnelWhoseConnectionIsGone(t *testing.T) {
 		t.Fatal("r must leave web's tunnel as it is")
 	}
 	if len(r.calls) != 1 {
-		t.Errorf("Command calls = %+v, want only the first start", r.calls)
+		t.Errorf("Launch calls = %+v, want only the first start", r.calls)
 	}
-	if !m.statusErr || !strings.Contains(m.status, "web is no longer in the connection list") {
+	if !m.statusErr || !strings.Contains(m.status, "web is not a Connection; x stops its tunnel") {
 		t.Errorf("status %q (error %v), want it to say web is gone", m.status, m.statusErr)
 	}
 	if alias, ok := m.tunnelTarget(); !ok || alias != "web" {

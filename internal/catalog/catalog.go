@@ -131,7 +131,10 @@ type Snapshot struct {
 // SpaceIdentity returns the Selected identity for the Connections of the
 // Space ref ("" for the default Space): its own, or else the global one.
 func (s Snapshot) SpaceIdentity(ref string) string {
-	return (&config.Config{State: config.State{SelectedIdentity: s.Identity, SpaceIdentities: s.SpaceIdentities}}).IdentityFor(ref)
+	if key, ok := s.SpaceIdentities[ref]; ok {
+		return key
+	}
+	return s.Identity
 }
 
 // Space returns the Space named name ("" also names the default Space),
@@ -184,7 +187,18 @@ func (s Snapshot) Entry(alias string) (Entry, bool) {
 // HasGroup reports whether space ("" for the default Space) has a Group
 // named name.
 func (s Snapshot) HasGroup(space, name string) bool {
-	return slices.ContainsFunc(s.Groups, func(g Group) bool { return g.Space == space && g.Name == name })
+	_, ok := s.Group(space, name)
+	return ok
+}
+
+// Group returns the Group of the Space space ("" for the default Space)
+// named name, and whether there is one.
+func (s Snapshot) Group(space, name string) (Group, bool) {
+	i := slices.IndexFunc(s.Groups, func(g Group) bool { return g.Space == space && g.Name == name })
+	if i < 0 {
+		return Group{}, false
+	}
+	return s.Groups[i], true
 }
 
 // SpaceRef returns how Groups and Connections refer to the Space named

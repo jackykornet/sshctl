@@ -8,12 +8,13 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/sshctl/sshctl/internal/config"
 )
 
 // needInclude is the error the catalog returns before ssh_config Includes sshctl's file.
 var needInclude = &IncludeError{Line: "Include sshctl_config", Config: "~/.ssh/config"}
 
-func newStoreModel(t *testing.T, f *fakeCatalog) *Model {
+func newStoreModel(t *testing.T, f Catalog) *Model {
 	t.Helper()
 	m, err := New(Options{Catalog: f})
 	if err != nil {
@@ -46,7 +47,7 @@ func fill(m *Model, values ...string) {
 // An alias equal to a built-in sshctl command cannot be reached as
 // sshctl <alias> (ADR-0011), so the form warns, pointing to -c, but saves it.
 func TestFormWarnsAboutAnAliasThatIsACommandName(t *testing.T) {
-	f := &fakeCatalog{entries: storeEntries()}
+	f := entriesCatalog(t, storeEntries(), config.Config{})
 	m, err := New(Options{Catalog: f, CommandNames: []string{"list", "key"}})
 	if err != nil {
 		t.Fatal(err)
@@ -72,7 +73,8 @@ func TestFormWarnsAboutAnAliasThatIsACommandName(t *testing.T) {
 }
 
 func TestAddConnectionAsksForIncludeThenSaves(t *testing.T) {
-	f := &fakeCatalog{entries: storeEntries(), saveErrs: []error{needInclude}}
+	f := entriesCatalog(t, storeEntries(), config.Config{})
+	f.saveErrs = []error{needInclude}
 	m := newStoreModel(t, f)
 	m.st.SetCursor("web")
 	press(m, text("a")...)
@@ -106,7 +108,8 @@ func TestAddConnectionAsksForIncludeThenSaves(t *testing.T) {
 // A hosts file synced to a new machine without the Include (ADR-0004) is
 // offered the Include as soon as the Workspace starts.
 func TestStartupOffersTheMissingInclude(t *testing.T) {
-	f := &fakeCatalog{entries: storeEntries(), include: needInclude}
+	f := entriesCatalog(t, storeEntries(), config.Config{})
+	f.include = needInclude
 	m := newStoreModel(t, f)
 	if m.confirm() == nil || !strings.Contains(m.confirm().question, `"Include sshctl_config" to the top of ~/.ssh/config`) {
 		t.Fatalf("want the Include question at startup, got %+v", m.confirm())
@@ -121,7 +124,8 @@ func TestStartupOffersTheMissingInclude(t *testing.T) {
 }
 
 func TestDecliningTheStartupIncludeLastsTheSession(t *testing.T) {
-	f := &fakeCatalog{entries: storeEntries(), include: needInclude}
+	f := entriesCatalog(t, storeEntries(), config.Config{})
+	f.include = needInclude
 	m := newStoreModel(t, f)
 	press(m, text("n")...)
 	if m.confirm() != nil || f.includes != 0 || len(f.saves) != 0 {
@@ -134,14 +138,15 @@ func TestDecliningTheStartupIncludeLastsTheSession(t *testing.T) {
 }
 
 func TestStartupAsksNothingWhenTheIncludeIsFine(t *testing.T) {
-	m := newStoreModel(t, &fakeCatalog{entries: storeEntries()})
+	m := newStoreModel(t, entriesCatalog(t, storeEntries(), config.Config{}))
 	if m.confirm() != nil {
 		t.Fatalf("unexpected question %q", m.confirm().question)
 	}
 }
 
 func TestDecliningIncludeKeepsTheForm(t *testing.T) {
-	f := &fakeCatalog{entries: storeEntries(), saveErrs: []error{needInclude}}
+	f := entriesCatalog(t, storeEntries(), config.Config{})
+	f.saveErrs = []error{needInclude}
 	m := newStoreModel(t, f)
 	m.st.SetCursor("mine") // on a header, a adds a Group
 	press(m, keyPrefix, text("a")[0])
@@ -153,7 +158,8 @@ func TestDecliningIncludeKeepsTheForm(t *testing.T) {
 }
 
 func TestSaveErrorStaysInForm(t *testing.T) {
-	f := &fakeCatalog{entries: storeEntries(), saveErrs: []error{errors.New("hostname is required")}}
+	f := entriesCatalog(t, storeEntries(), config.Config{})
+	f.saveErrs = []error{errors.New("hostname is required")}
 	m := newStoreModel(t, f)
 	m.st.SetCursor("mine")
 	press(m, text("a")...)
@@ -171,7 +177,7 @@ func TestSaveErrorStaysInForm(t *testing.T) {
 }
 
 func TestEditManagedConnectionCanRename(t *testing.T) {
-	f := &fakeCatalog{entries: storeEntries()}
+	f := entriesCatalog(t, storeEntries(), config.Config{})
 	m := newStoreModel(t, f)
 	m.st.SetCursor("web")
 	press(m, text("e")...)
@@ -189,7 +195,7 @@ func TestEditManagedConnectionCanRename(t *testing.T) {
 }
 
 func TestRenamingOpenConnectionIsRefused(t *testing.T) {
-	f := &fakeCatalog{entries: storeEntries()}
+	f := entriesCatalog(t, storeEntries(), config.Config{})
 	m := newStoreModel(t, f)
 	m.st.OpenSession("web") // active, terminal focus not needed: the cursor is on it
 	press(m, keyPrefix, text("e")[0])
@@ -201,7 +207,8 @@ func TestRenamingOpenConnectionIsRefused(t *testing.T) {
 }
 
 func TestEditUnmanagedConnectionOnlyChangesMetadata(t *testing.T) {
-	f := &fakeCatalog{entries: storeEntries()}
+	f := entriesCatalog(t, storeEntries(), config.Config{Groups: []config.Group{{Name: "prod"}, {Name: "home"}}})
+	hosts := f.tree.ManagedHosts(t)
 	m := newStoreModel(t, f)
 	m.st.SetCursor("mine")
 	press(m, text("e")...)
@@ -211,8 +218,8 @@ func TestEditUnmanagedConnectionOnlyChangesMetadata(t *testing.T) {
 	fill(m, "laptop", "home")
 	press(m, keyCtrlS)
 	want := Spec{Alias: "mine", Description: "laptop", Group: "home"}
-	if !reflect.DeepEqual(f.specs, []Spec{want}) {
-		t.Fatalf("saved %+v, want only %+v", f.specs, want)
+	if got, _ := f.spec(t, "mine"); len(f.saves) != 1 || !reflect.DeepEqual(got, want) || !reflect.DeepEqual(f.tree.ManagedHosts(t), hosts) {
+		t.Fatalf("saves %v, mine saved as %+v, want only %+v", f.saves, got, want)
 	}
 	if c := m.st.Get("mine"); c.Description != "laptop" || c.Group != "home" || c.Managed {
 		t.Fatalf("mine = %+v", c)
@@ -223,13 +230,14 @@ func TestDeleteConnectionAsksFirst(t *testing.T) {
 	tests := []struct {
 		alias    string
 		question string
+		listed   bool
 	}{
-		{"web", "Delete web from ssh_config?"},
-		{"mine", "Remove mine's description, group and tunnels?"},
+		{"web", "Delete web from ssh_config?", false},
+		{"mine", "Remove mine's description, group and tunnels?", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.alias, func(t *testing.T) {
-			f := &fakeCatalog{entries: storeEntries()}
+			f := entriesCatalog(t, storeEntries(), config.Config{})
 			m := newStoreModel(t, f)
 			m.st.SetCursor(tt.alias)
 			press(m, text("d")...)
@@ -237,23 +245,31 @@ func TestDeleteConnectionAsksFirst(t *testing.T) {
 				t.Fatalf("confirm = %+v, want %q", m.confirm(), tt.question)
 			}
 			press(m, text("y")...)
-			if !reflect.DeepEqual(f.deletes, []string{tt.alias}) || m.st.Get(tt.alias) != nil {
-				t.Fatalf("deletes = %v, still listed = %v", f.deletes, m.st.Get(tt.alias) != nil)
+			_, stored := f.config(t).Connections[tt.alias]
+			_, managed := f.tree.ManagedHosts(t)[tt.alias]
+			if stored || managed {
+				t.Fatalf("after deleting %s: metadata stored %v, Host block in sshctl's file %v", tt.alias, stored, managed)
+			}
+			// web's Host block is gone; mine's, in the user's own
+			// ssh_config, stays, listed without its metadata.
+			if c := m.st.Get(tt.alias); (c != nil) != tt.listed || c != nil && c.Description != "" {
+				t.Fatalf("after deleting %s: listed as %+v", tt.alias, c)
 			}
 		})
 	}
 }
 
 func TestDeleteRefusesOpenOrForeignConnections(t *testing.T) {
-	f := &fakeCatalog{entries: append(storeEntries(), Entry{Alias: "bare"})}
+	f := entriesCatalog(t, append(storeEntries(), Entry{Alias: "bare"}), config.Config{})
+	before, hosts := f.config(t), f.tree.ManagedHosts(t)
 	m := newStoreModel(t, f)
 	m.st.OpenSession("web")
 	press(m, keyPrefix, text("d")[0]) // web is active and open
 	m.st.SetCursor("bare")
 	m.focus = focusList
 	press(m, text("d")...)
-	if m.confirm() != nil || len(f.deletes) != 0 {
-		t.Fatalf("confirm = %+v deletes = %v", m.confirm(), f.deletes)
+	if after := f.config(t); m.confirm() != nil || !reflect.DeepEqual(after.Connections, before.Connections) || !reflect.DeepEqual(f.tree.ManagedHosts(t), hosts) {
+		t.Fatalf("confirm = %+v, Connections %v, want nothing deleted", m.confirm(), after.Connections)
 	}
 	if !strings.Contains(m.status, "defined outside sshctl") {
 		t.Errorf("status = %q", m.status)
@@ -261,7 +277,7 @@ func TestDeleteRefusesOpenOrForeignConnections(t *testing.T) {
 }
 
 func TestFormIsDrawnInThePane(t *testing.T) {
-	f := &fakeCatalog{entries: storeEntries()}
+	f := entriesCatalog(t, storeEntries(), config.Config{})
 	m := newStoreModel(t, f)
 	m.st.SetCursor("mine")
 	press(m, text("a")...)
@@ -278,7 +294,7 @@ func TestFormIsDrawnInThePane(t *testing.T) {
 }
 
 func TestPrefixCommandsDoNothingBehindTheForm(t *testing.T) {
-	f := &fakeCatalog{entries: storeEntries()}
+	f := entriesCatalog(t, storeEntries(), config.Config{})
 	m := newStoreModel(t, f)
 	loads := f.loads
 	m.st.SetCursor("web")
@@ -318,13 +334,16 @@ func TestEditKeepsTheConnectionInItsSpace(t *testing.T) {
 			entries[i].Space = "acme"
 		}
 	}
-	f := &fakeCatalog{entries: entries, spaces: []Space{{Name: "acme"}}, activeSpace: "acme"}
+	f := entriesCatalog(t, entries, config.Config{
+		Spaces: []config.Space{{Name: "default", Number: 1, Default: true}, {Name: "acme", Number: 2}},
+		State:  config.State{ActiveSpace: "acme"},
+	})
 	m := newStoreModel(t, f)
 	m.st.SetCursor("mine")
 	press(m, text("e")...)
 	fill(m, "laptop")
 	press(m, keyCtrlS)
-	if len(f.specs) != 1 || f.specs[0].Space != "acme" {
-		t.Fatalf("saved %+v, want mine kept in acme", f.specs)
+	if got, _ := f.spec(t, "mine"); len(f.saves) != 1 || got.Space != "acme" || got.Description != "laptop" {
+		t.Fatalf("saves %v, mine saved as %+v, want mine kept in acme", f.saves, got)
 	}
 }

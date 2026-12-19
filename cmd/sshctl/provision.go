@@ -9,6 +9,7 @@ import (
 
 	"github.com/sshctl/sshctl/internal/catalog"
 	"github.com/sshctl/sshctl/internal/config"
+	"github.com/sshctl/sshctl/internal/launch"
 	"github.com/sshctl/sshctl/internal/openssh"
 )
 
@@ -25,7 +26,9 @@ func (a *app) provisionCommand(in input) error {
 // before changing anything when no repo applies or the host has no POSIX sh;
 // after that, a failure is the script's, with its exit code.
 func (a *app) provision(alias string) error {
-	if err := a.checkNetwork(alias); err != nil {
+	ctx := context.Background()
+	target, err := a.launchOne(ctx, alias, launch.Action)
+	if err != nil {
 		return err
 	}
 	repo, err := a.catalog().ProvisionRepo(alias)
@@ -35,11 +38,7 @@ func (a *app) provision(alias string) error {
 	if err != nil {
 		return err
 	}
-	ctx := context.Background()
-	key, err := a.identityFor(alias)
-	if err != nil {
-		return err
-	}
+	key := target.Identity
 	if err := openssh.CheckPOSIX(ctx, a.runSSH, alias, key); err != nil {
 		if errors.Is(err, openssh.ErrNoPOSIX) {
 			return fmt.Errorf("cannot provision %s: %w", alias, err)

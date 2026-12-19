@@ -2,23 +2,53 @@ package workspace
 
 import (
 	"errors"
-	"fmt"
 	"reflect"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/sshctl/sshctl/internal/catalog"
+	"github.com/sshctl/sshctl/internal/config"
 )
 
-// newGroupModel is a Workspace over groupEntries with the stored Groups web
-// and batch, the cursor on web's header.
-func newGroupModel(t *testing.T) (*Model, *fakeCatalog) {
+// newGroupModel is a Workspace over groupEntries (alpha, beta, delta and
+// the orphaned gone in web, the ungrouped db, other in batch) with the
+// stored Groups web and batch, the cursor on web's header.
+func newGroupModel(t *testing.T) (*Model, *testCatalog) {
 	t.Helper()
-	f := &fakeCatalog{entries: append([]Entry(nil), groupEntries...), groups: []string{"web", "batch"}}
-	m := newStoreModel(t, f)
+	c := newTestCatalog(t, hostBlocks("alpha", "beta", "db", "delta", "other"), config.Config{
+		Groups: []config.Group{{Name: "web"}, {Name: "batch"}},
+		Connections: map[string]config.Connection{
+			"alpha": {Alias: "alpha", Group: "web"},
+			"beta":  {Alias: "beta", Group: "web"},
+			"db":    {Alias: "db", Description: "no group"},
+			"delta": {Alias: "delta", Group: "web"},
+			"gone":  {Alias: "gone", Group: "web"},
+			"other": {Alias: "other", Group: "batch"},
+		},
+		Experimental: allFeatures,
+	})
+	m := newStoreModel(t, c)
 	m.st.SetCursorGroup("web")
-	return m, f
+	return m, c
+}
+
+// storedGroups returns the names of the default Space's Groups c has
+// stored, in order.
+func storedGroups(t *testing.T, c *testCatalog) []string {
+	t.Helper()
+	var out []string
+	for _, g := range c.config(t).Groups {
+		if g.Space == "" {
+			out = append(out, g.Name)
+		}
+	}
+	return out
+}
+
+// storedGroup returns the Group c has stored for alias.
+func storedGroup(t *testing.T, c *testCatalog, alias string) string {
+	t.Helper()
+	return c.config(t).Connections[alias].Group
 }
 
 func TestDeleteOnAGroupHeaderAsksThenUngroupsItsMembers(t *testing.T) {
@@ -29,8 +59,8 @@ func TestDeleteOnAGroupHeaderAsksThenUngroupsItsMembers(t *testing.T) {
 		t.Fatalf("confirm = %+v, want %q", m.confirm(), want)
 	}
 	press(m, text("y")...)
-	if !reflect.DeepEqual(f.groupOps, []string{"delete web"}) {
-		t.Fatalf("group calls = %v", f.groupOps)
+	if got := storedGroups(t, f); !reflect.DeepEqual(got, []string{"batch"}) || storedGroup(t, f, "alpha") != "" {
+		t.Fatalf("stored Groups = %v, alpha in %q; want web deleted", got, storedGroup(t, f, "alpha"))
 	}
 	if m.st.HasGroup("web") || m.st.Get("alpha").Group != "" {
 		t.Errorf("web still listed: groups %v, alpha in %q", m.st.Groups(), m.st.Get("alpha").Group)
@@ -46,10 +76,11 @@ func TestAddOnAGroupHeaderAddsAGroup(t *testing.T) {
 	if got, _ := m.mode.modal.status(); !strings.HasPrefix(got, "new group: █") {
 		t.Fatalf("status line = %q, want the new group prompt", got)
 	}
+	before := f.config(t).Connections
 	press(m, text("dev")...)
 	press(m, keyEnter)
-	if !reflect.DeepEqual(f.groupOps, []string{"add dev"}) || len(f.saves) != 0 {
-		t.Fatalf("group calls = %v saves = %v", f.groupOps, f.saves)
+	if got := storedGroups(t, f); !reflect.DeepEqual(got, []string{"web", "batch", "dev"}) || !reflect.DeepEqual(f.config(t).Connections, before) {
+		t.Fatalf("stored Groups = %v, Connections %v; want dev added and no Connection changed", got, f.config(t).Connections)
 	}
 	if want := []string{"web", "batch", "dev"}; m.mode.modal != nil || !reflect.DeepEqual(m.st.Groups(), want) {
 		t.Fatalf("modal = %v groups = %v, want %v", m.mode.modal, m.st.Groups(), want)
@@ -93,8 +124,8 @@ func TestCrudKeysOffAGroupHeaderActOnConnections(t *testing.T) {
 			m, f := newGroupModel(t)
 			tt.setup(m)
 			press(m, keyPrefix, text(tt.key)[0])
-			if !tt.check(m) || len(f.groupOps) != 0 {
-				t.Fatalf("modal = %T status = %q group calls = %v", m.mode.modal, m.status, f.groupOps)
+			if got := storedGroups(t, f); !tt.check(m) || !reflect.DeepEqual(got, []string{"web", "batch"}) {
+				t.Fatalf("modal = %T status = %q stored Groups = %v", m.mode.modal, m.status, got)
 			}
 		})
 	}
@@ -103,11 +134,9 @@ func TestCrudKeysOffAGroupHeaderActOnConnections(t *testing.T) {
 // The form saves only into an existing Group; for a new name it asks to
 // create the Group first, and saves again on yes.
 func TestTheFormOffersToCreateANewGroup(t *testing.T) {
-	unknown := fmt.Errorf("%q: %w", "dev", catalog.ErrUnknownGroup)
 	for _, answer := range []string{"y", "n"} {
 		t.Run(answer, func(t *testing.T) {
 			m, f := newGroupModel(t)
-			f.saveErrs = []error{unknown}
 			m.st.SetCursor("db")
 			press(m, text("e")...)
 			fill(m, "", "dev")
@@ -117,13 +146,13 @@ func TestTheFormOffersToCreateANewGroup(t *testing.T) {
 			}
 			press(m, text(answer)...)
 			if answer == "n" {
-				if m.form() == nil || m.form().err != "no group dev" || len(f.groupOps) != 0 {
-					t.Fatalf("form = %+v group calls = %v", m.form(), f.groupOps)
+				if got := storedGroups(t, f); m.form() == nil || m.form().err != "no group dev" || !reflect.DeepEqual(got, []string{"web", "batch"}) {
+					t.Fatalf("form = %+v stored Groups = %v", m.form(), got)
 				}
 				return
 			}
-			if !reflect.DeepEqual(f.groupOps, []string{"add dev"}) || !reflect.DeepEqual(f.saves, []string{"db→db", "db→db"}) {
-				t.Fatalf("group calls = %v saves = %v", f.groupOps, f.saves)
+			if got := storedGroups(t, f); !reflect.DeepEqual(got, []string{"web", "batch", "dev"}) || storedGroup(t, f, "db") != "dev" {
+				t.Fatalf("stored Groups = %v, db in %q; want db saved into the new dev", got, storedGroup(t, f, "db"))
 			}
 			if m.form() != nil || m.st.Get("db").Group != "dev" || !m.st.HasGroup("dev") {
 				t.Fatalf("form = %+v db in %q", m.form(), m.st.Get("db").Group)
@@ -179,8 +208,8 @@ func TestTheMovePromptTakesAGroupNumber(t *testing.T) {
 			if got := m.st.Get("alpha").Group; got != tt.want {
 				t.Fatalf("alpha in %q, want %q (status %q)", got, tt.want, m.status)
 			}
-			if want := [][2]string{{"alpha", tt.want}}; !reflect.DeepEqual(f.moves, want) {
-				t.Errorf("saved %v, want %v", f.moves, want)
+			if got := storedGroup(t, f, "alpha"); got != tt.want {
+				t.Errorf("saved alpha in %q, want %q", got, tt.want)
 			}
 		})
 	}
@@ -191,10 +220,10 @@ func TestTheMovePromptRefusesANumberWithNoGroup(t *testing.T) {
 	m.st.SetCursor("alpha")
 	press(m, keyPrefix, text("m")[0], keyClear)
 	press(m, append(text("3"), keyEnter)...)
-	if m.st.Get("alpha").Group != "web" || len(f.moves) != 0 || len(f.groupOps) != 0 {
-		t.Fatalf("alpha in %q, saved %v, group calls %v", m.st.Get("alpha").Group, f.moves, f.groupOps)
+	if got := storedGroups(t, f); m.st.Get("alpha").Group != "web" || storedGroup(t, f, "alpha") != "web" || !reflect.DeepEqual(got, []string{"web", "batch"}) {
+		t.Fatalf("alpha in %q, saved in %q, stored Groups %v", m.st.Get("alpha").Group, storedGroup(t, f, "alpha"), got)
 	}
-	if !m.statusErr || m.status != "no group number 3" {
+	if want := "no group number 3 in Space default; its groups are 1 web, 2 batch"; !m.statusErr || m.status != want {
 		t.Fatalf("status = %q (err %v)", m.status, m.statusErr)
 	}
 }
@@ -213,13 +242,13 @@ func TestTheMovePromptOffersToCreateANewGroup(t *testing.T) {
 			}
 			press(m, text(answer)...)
 			if answer == "n" {
-				if m.st.Get("alpha").Group != "web" || len(f.moves) != 0 || len(f.groupOps) != 0 {
-					t.Fatalf("alpha in %q, saved %v, group calls %v", m.st.Get("alpha").Group, f.moves, f.groupOps)
+				if got := storedGroups(t, f); m.st.Get("alpha").Group != "web" || storedGroup(t, f, "alpha") != "web" || !reflect.DeepEqual(got, []string{"web", "batch"}) {
+					t.Fatalf("alpha in %q, saved in %q, stored Groups %v", m.st.Get("alpha").Group, storedGroup(t, f, "alpha"), got)
 				}
 				return
 			}
-			if !reflect.DeepEqual(f.groupOps, []string{"add dev"}) || !reflect.DeepEqual(f.moves, [][2]string{{"alpha", "dev"}}) {
-				t.Fatalf("group calls = %v saved %v", f.groupOps, f.moves)
+			if got := storedGroups(t, f); !reflect.DeepEqual(got, []string{"web", "batch", "dev"}) || storedGroup(t, f, "alpha") != "dev" {
+				t.Fatalf("stored Groups = %v, alpha saved in %q", got, storedGroup(t, f, "alpha"))
 			}
 			if m.st.Get("alpha").Group != "dev" || m.st.GroupPosition("dev") != 3 {
 				t.Fatalf("alpha in %q, groups %v", m.st.Get("alpha").Group, m.st.Groups())
@@ -252,8 +281,8 @@ func TestTheFormTakesAGroupNumber(t *testing.T) {
 			press(m, keyClear)
 			press(m, text(tt.typed)...)
 			press(m, keyCtrlS)
-			if m.form() != nil || len(f.specs) != 1 || f.specs[0].Group != tt.want {
-				t.Fatalf("form = %+v specs = %+v, want saved into %q", m.form(), f.specs, tt.want)
+			if got := storedGroup(t, f, "alpha"); m.form() != nil || got != tt.want {
+				t.Fatalf("form = %+v, alpha saved in %q, want %q", m.form(), got, tt.want)
 			}
 		})
 	}
@@ -267,8 +296,10 @@ func TestTheFormRefusesANumberWithNoGroup(t *testing.T) {
 	press(m, keyClear)
 	press(m, text("7")...)
 	press(m, keyCtrlS)
-	if m.form() == nil || m.form().err != "no group number 7" || len(f.saves) != 0 {
-		t.Fatalf("form = %+v saves = %v", m.form(), f.saves)
+	// The catalog's message, as sshctl edit gives it (ADR-0008).
+	want := "no group number 7 in Space default; its groups are 1 web, 2 batch"
+	if m.form() == nil || m.form().err != want || storedGroup(t, f, "alpha") != "web" {
+		t.Fatalf("form = %+v, alpha saved in %q", m.form(), storedGroup(t, f, "alpha"))
 	}
 }
 
@@ -282,8 +313,8 @@ func TestEditOnAGroupHeaderRenamesIt(t *testing.T) {
 	press(m, keyClear)
 	press(m, text("front")...)
 	press(m, keyEnter)
-	if !reflect.DeepEqual(f.groupOps, []string{"rename web→front"}) {
-		t.Fatalf("group calls = %v", f.groupOps)
+	if got := storedGroups(t, f); !reflect.DeepEqual(got, []string{"front", "batch"}) || storedGroup(t, f, "alpha") != "front" {
+		t.Fatalf("stored Groups = %v, alpha in %q; want web renamed front", got, storedGroup(t, f, "alpha"))
 	}
 	if m.mode.modal != nil || m.st.HasGroup("web") || m.st.Get("alpha").Group != "front" {
 		t.Fatalf("modal = %v groups = %v alpha in %q", m.mode.modal, m.st.Groups(), m.st.Get("alpha").Group)

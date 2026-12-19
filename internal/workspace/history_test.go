@@ -6,23 +6,23 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/sshctl/sshctl/internal/config"
 )
 
 // historyCatalog has Connections in two Spaces, an Orphaned connection and a
 // History naming them all, plus an alias with no record at all.
-func historyCatalog() *fakeCatalog {
-	return &fakeCatalog{
-		entries: []Entry{
-			{Alias: "web", Description: "public site", Group: "prod"},
-			{Alias: "mine", Description: "hand written"},
-			{Alias: "db", Description: "postgres", Space: "acme", Group: "data"},
-			{Alias: "old-box", Description: "retired", Orphaned: true},
-		},
-		groups:      []string{"prod"},
-		spaces:      []Space{{Name: "acme"}},
-		spaceGroups: []Group{{Name: "data", Space: "acme"}},
-		history:     []string{"db", "old-box", "web", "gone", "mine"},
-	}
+func historyCatalog(t *testing.T) *testCatalog {
+	t.Helper()
+	return entriesCatalog(t, []Entry{
+		{Alias: "web", Description: "public site", Group: "prod"},
+		{Alias: "mine", Description: "hand written"},
+		{Alias: "db", Description: "postgres", Space: "acme", Group: "data"},
+		{Alias: "old-box", Description: "retired", Orphaned: true},
+	}, config.Config{
+		Spaces: []config.Space{{Name: "default", Number: 1, Default: true}, {Name: "acme", Number: 2}},
+		Groups: []config.Group{{Name: "prod"}, {Name: "data", Space: "acme"}},
+		State:  config.State{History: []string{"db", "old-box", "web", "gone", "mine"}},
+	})
 }
 
 // historyRows is the aliases the open History picker lists, in order.
@@ -40,7 +40,7 @@ func historyRows(t *testing.T, m *Model) []string {
 }
 
 func TestHAndPrefixHOpenTheHistoryPicker(t *testing.T) {
-	m, _ := newRecordingCatalogModel(t, historyCatalog())
+	m, _ := newRecordingTestModel(t, historyCatalog(t))
 	press(m, text("H")...)
 	if got, want := historyRows(t, m), []string{"db", "old-box", "web", "gone", "mine"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("H lists %v, want History most recent first %v", got, want)
@@ -59,7 +59,7 @@ func TestHAndPrefixHOpenTheHistoryPicker(t *testing.T) {
 }
 
 func TestLowercaseHStillCollapsesAGroup(t *testing.T) {
-	m, _ := newRecordingCatalogModel(t, historyCatalog())
+	m, _ := newRecordingTestModel(t, historyCatalog(t))
 	m.st.SetCursorGroup("prod")
 	press(m, text("h")...)
 	if m.history() != nil || !m.st.Collapsed("prod") {
@@ -80,7 +80,7 @@ func TestTypingFiltersHistoryByAliasDescriptionGroupOrSpace(t *testing.T) {
 		{"gon", []string{"gone"}},                       // an alias with no Connection
 	} {
 		t.Run(tc.filter, func(t *testing.T) {
-			m, _ := newRecordingCatalogModel(t, historyCatalog())
+			m, _ := newRecordingTestModel(t, historyCatalog(t))
 			press(m, text("H")...)
 			press(m, text(tc.filter)...)
 			if got := historyRows(t, m); !reflect.DeepEqual(got, tc.want) {
@@ -91,7 +91,7 @@ func TestTypingFiltersHistoryByAliasDescriptionGroupOrSpace(t *testing.T) {
 }
 
 func TestEnterInHistoryOpensAClosedConnection(t *testing.T) {
-	m, r := newRecordingCatalogModel(t, historyCatalog())
+	m, r := newRecordingTestModel(t, historyCatalog(t))
 	press(m, text("H")...)
 	press(m, text("mine")...)
 	press(m, keyEnter)
@@ -107,7 +107,7 @@ func TestEnterInHistoryOpensAClosedConnection(t *testing.T) {
 }
 
 func TestEnterInHistorySwitchesToAnOpenConnection(t *testing.T) {
-	m, r := newRecordingCatalogModel(t, historyCatalog())
+	m, r := newRecordingTestModel(t, historyCatalog(t))
 	m.st.SetCursor("web")
 	press(m, keyEnter)
 	m.focus = focusList
@@ -129,7 +129,7 @@ func TestEnterInHistorySwitchesToAnOpenConnection(t *testing.T) {
 }
 
 func TestEnterInHistoryOnAnotherSpaceMakesItActive(t *testing.T) {
-	m, r := newRecordingCatalogModel(t, historyCatalog())
+	m, r := newRecordingTestModel(t, historyCatalog(t))
 	press(m, text("H")...)
 	press(m, keyEnter) // db, in acme
 	if got := r.started(); !reflect.DeepEqual(got, []string{"db"}) {
@@ -138,8 +138,8 @@ func TestEnterInHistoryOnAnotherSpaceMakesItActive(t *testing.T) {
 	if got := m.st.Space(); got != "acme" {
 		t.Errorf("active Space %q, want acme", got)
 	}
-	if want := []string{"acme"}; !reflect.DeepEqual(r.activeSaves, want) {
-		t.Errorf("saved active Spaces %q, want %q", r.activeSaves, want)
+	if got := r.config(t).ActiveSpace; got != "acme" {
+		t.Errorf("saved active Space %q, want acme", got)
 	}
 	if a := m.st.Active(); a == nil || a.Alias != "db" {
 		t.Errorf("active %v, want db", a)
@@ -149,7 +149,7 @@ func TestEnterInHistoryOnAnotherSpaceMakesItActive(t *testing.T) {
 func TestEnterOnAMissingHistoryEntryOpensNothing(t *testing.T) {
 	for _, alias := range []string{"old-box", "gone"} {
 		t.Run(alias, func(t *testing.T) {
-			m, r := newRecordingCatalogModel(t, historyCatalog())
+			m, r := newRecordingTestModel(t, historyCatalog(t))
 			press(m, text("H")...)
 			press(m, text(alias)...)
 			press(m, keyEnter)
@@ -168,14 +168,14 @@ func TestEnterOnAMissingHistoryEntryOpensNothing(t *testing.T) {
 }
 
 func TestHistoryPickerGolden(t *testing.T) {
-	m, _ := newRecordingCatalogModel(t, historyCatalog())
+	m, _ := newRecordingTestModel(t, historyCatalog(t))
 	press(m, text("H")...)
 	press(m, keyDown)
 	golden(t, "history-picker", m)
 }
 
 func TestHistoryPickerShowsSpaceDescriptionAndMissing(t *testing.T) {
-	m, _ := newRecordingCatalogModel(t, historyCatalog())
+	m, _ := newRecordingTestModel(t, historyCatalog(t))
 	press(m, text("H")...)
 	screen := ansi.Strip(m.render())
 	for _, want := range []string{"db", "acme", "postgres", "old-box", "(missing)", "gone", "web", "public site"} {

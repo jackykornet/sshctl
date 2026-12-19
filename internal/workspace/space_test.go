@@ -8,26 +8,48 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/sshctl/sshctl/internal/config"
 )
 
-// spaceCatalog is a fakeCatalog with the default Space (web in Group prod,
-// and mine) and Spaces acme (db in Group data) and globex (empty), showing
-// the default Space.
-func spaceCatalog() *fakeCatalog {
-	return &fakeCatalog{
-		entries:     append(storeEntries(), Entry{Alias: "db", Space: "acme", Group: "data"}),
-		groups:      []string{"prod"},
-		spaces:      []Space{{Name: "acme"}, {Name: "globex"}},
-		spaceGroups: []Group{{Name: "data", Space: "acme"}},
+// spaceHosts and spaceConfig declare the default Space 1 (web in Group
+// prod, and mine) and Spaces 2 acme (db in Group data) and 3 globex
+// (empty), showing the default Space.
+var spaceHosts = hostBlocks("web", "mine", "db")
+
+func spaceConfig() config.Config {
+	return config.Config{
+		Spaces: []config.Space{{Name: "default", Number: 1, Default: true}, {Name: "acme", Number: 2}, {Name: "globex", Number: 3}},
+		Groups: []config.Group{{Name: "prod"}, {Name: "data", Space: "acme"}},
+		Connections: map[string]config.Connection{
+			"web":  {Alias: "web", Group: "prod"},
+			"mine": {Alias: "mine", Description: "hand written"},
+			"db":   {Alias: "db", Space: "acme", Group: "data"},
+		},
+		Experimental: allFeatures,
 	}
 }
 
+// newSpaceCatalog is a testCatalog over spaceConfig.
+func newSpaceCatalog(t *testing.T) *testCatalog {
+	t.Helper()
+	return newTestCatalog(t, spaceHosts, spaceConfig())
+}
+
+// activeSpace returns the active Space c has stored.
+func activeSpace(t *testing.T, c *testCatalog) string {
+	t.Helper()
+	return c.config(t).ActiveSpace
+}
+
 func TestDigitsSwitchAndSaveTheActiveSpace(t *testing.T) {
-	f := spaceCatalog()
-	m := newStoreModel(t, f)
+	c := newSpaceCatalog(t)
+	m := newStoreModel(t, c)
 	press(m, text("2")...)
 	if got := m.st.Space(); got != "acme" {
 		t.Fatalf("after 2 in the list, active Space = %q, want acme", got)
+	}
+	if got := activeSpace(t, c); got != "acme" {
+		t.Errorf("after 2, saved active Space %q, want acme", got)
 	}
 	if got := aliases(m.st.Rows()); !reflect.DeepEqual(got, []string{"db"}) {
 		t.Errorf("acme lists %v, want [db]", got)
@@ -44,15 +66,16 @@ func TestDigitsSwitchAndSaveTheActiveSpace(t *testing.T) {
 	if got := m.st.Space(); got != "" || !m.statusErr || !strings.Contains(m.status, "no Space 9") {
 		t.Errorf("9 with 3 Spaces: Space %q, status %q; want it refused", got, m.status)
 	}
-	if want := []string{"acme", ""}; !reflect.DeepEqual(f.activeSaves, want) {
-		t.Errorf("saved active Spaces %q, want %q", f.activeSaves, want)
+	if got := activeSpace(t, c); got != "" {
+		t.Errorf("saved active Space %q, want the default", got)
 	}
 }
 
 func TestADigitSwitchesByTheSpacesOwnNumber(t *testing.T) {
-	f := spaceCatalog()
-	f.spaces = []Space{{Name: "acme", Number: 2}, {Name: "globex", Number: 4}} // 3 is free
-	m := newStoreModel(t, f)
+	cfg := spaceConfig()
+	cfg.Spaces[2].Number = 4 // 3 is free
+	c := newTestCatalog(t, spaceHosts, cfg)
+	m := newStoreModel(t, c)
 	press(m, text("3")...)
 	if got := m.st.Space(); got != "" || !m.statusErr || !strings.Contains(m.status, "no Space 3") {
 		t.Errorf("3 on a free number: Space %q, status %q; want it refused", got, m.status)
@@ -62,31 +85,32 @@ func TestADigitSwitchesByTheSpacesOwnNumber(t *testing.T) {
 	if got := m.st.Space(); got != "globex" {
 		t.Errorf("prefix 4: active Space %q, want globex", got)
 	}
-	if want := []string{"globex"}; !reflect.DeepEqual(f.activeSaves, want) {
-		t.Errorf("saved active Spaces %q, want %q", f.activeSaves, want)
+	if got := activeSpace(t, c); got != "globex" {
+		t.Errorf("saved active Space %q, want globex", got)
 	}
 }
 
 func TestTheWorkspaceOpensOnTheSavedActiveSpace(t *testing.T) {
-	f := spaceCatalog()
-	f.activeSpace = "acme"
-	m := newStoreModel(t, f)
+	cfg := spaceConfig()
+	cfg.ActiveSpace = "acme"
+	m := newStoreModel(t, newTestCatalog(t, spaceHosts, cfg))
 	if got := aliases(m.st.Rows()); !reflect.DeepEqual(got, []string{"db"}) {
 		t.Errorf("rows = %v, want acme's [db]", got)
 	}
 }
 
 func TestNewConnectionsAndGroupsGoIntoTheActiveSpace(t *testing.T) {
-	f := spaceCatalog()
-	f.activeSpace = "acme"
-	m := newStoreModel(t, f)
+	cfg := spaceConfig()
+	cfg.ActiveSpace = "acme"
+	c := newTestCatalog(t, spaceHosts, cfg)
+	m := newStoreModel(t, c)
 
 	m.st.SetCursor("db")
 	press(m, text("a")...)
 	fill(m, "api", "10.0.0.9")
 	press(m, keyCtrlS)
-	if len(f.specs) != 1 || f.specs[0].Space != "acme" || f.specs[0].Group != "data" {
-		t.Fatalf("saved %+v, want api in acme's data", f.specs)
+	if api := c.config(t).Connections["api"]; api.Space != "acme" || api.Group != "data" {
+		t.Fatalf("saved api %+v, want it in acme's data", api)
 	}
 	if got := aliases(m.st.Rows()); !reflect.DeepEqual(got, []string{"api", "db"}) {
 		t.Errorf("acme lists %v, want the new api with db", got)
@@ -101,11 +125,8 @@ func TestNewConnectionsAndGroupsGoIntoTheActiveSpace(t *testing.T) {
 	press(m, keyClear)
 	press(m, text("stats")...)
 	press(m, tea.KeyPressMsg{Code: tea.KeyEnter})
-	if want := []string{"add ops", "rename data→stats"}; !reflect.DeepEqual(f.groupOps, want) {
-		t.Fatalf("group calls = %v, want %v", f.groupOps, want)
-	}
-	if want := []string{"acme", "acme"}; !reflect.DeepEqual(f.groupSpaces, want) {
-		t.Errorf("group calls went to Spaces %q, want %q", f.groupSpaces, want)
+	if got, want := c.config(t).Groups, []config.Group{{Name: "prod"}, {Name: "stats", Space: "acme"}, {Name: "ops", Space: "acme"}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("stored Groups = %+v, want ops added and data renamed to stats in acme", got)
 	}
 }
 
@@ -120,17 +141,18 @@ func newSpaceModel(t *testing.T, w, h int) *Model {
 // (0 for the default).
 func newSpaceModelWide(t *testing.T, w, h, listWidth int) *Model {
 	t.Helper()
-	m, err := New(Options{ListWidth: listWidth, Catalog: &fakeCatalog{
-		entries: []Entry{
-			{Alias: "staging", Group: "web"},
-			{Alias: "prod-web", Description: "public site", Group: "web"},
-			{Alias: "db", Space: "acme", Group: "data"},
+	c := newTestCatalog(t, hostBlocks("staging", "prod-web", "db"), config.Config{
+		Spaces: []config.Space{{Name: "default", Number: 1, Default: true}, {Name: "acme", Number: 2}, {Name: "idle", Number: 5}},
+		Groups: []config.Group{{Name: "web"}, {Name: "data", Space: "acme"}},
+		Connections: map[string]config.Connection{
+			"staging":  {Alias: "staging", Group: "web"},
+			"prod-web": {Alias: "prod-web", Description: "public site", Group: "web"},
+			"db":       {Alias: "db", Space: "acme", Group: "data"},
 		},
-		groups:      []string{"web"},
-		spaces:      []Space{{Name: "acme"}, {Name: "idle", Number: 5}},
-		spaceGroups: []Group{{Name: "data", Space: "acme"}},
-		identity:    "/home/me/.ssh/id_ed25519",
-	}})
+		Experimental: allFeatures,
+		State:        config.State{SelectedIdentity: "/home/me/.ssh/id_ed25519"},
+	})
+	m, err := New(Options{ListWidth: listWidth, Catalog: c})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,14 +197,13 @@ func TestSpaceBarStylesActiveLiveAndIdleSpaces(t *testing.T) {
 }
 
 func TestReloadOpensTheSavedSpaceWhenTheActiveOneIsGone(t *testing.T) {
-	f := spaceCatalog()
-	f.activeSpace = "acme"
-	m := newStoreModel(t, f)
-	// Another terminal renames acme to acme-corp.
-	f.spaces[0].Name = "acme-corp"
-	f.spaceGroups[0].Space = "acme-corp"
-	f.entries[len(f.entries)-1].Space = "acme-corp"
-	f.activeSpace = "acme-corp"
+	cfg := spaceConfig()
+	cfg.ActiveSpace = "acme"
+	c := newTestCatalog(t, spaceHosts, cfg)
+	m := newStoreModel(t, c)
+	c.edit(t, func(cfg *config.Config) {
+		cfg.RenameSpace("acme", "acme-corp") // in another terminal
+	})
 	press(m, keyPrefix, text("R")[0])
 	if got := m.st.Space(); got != "acme-corp" {
 		t.Errorf("after the reload, active Space = %q, want acme-corp", got)
@@ -190,10 +211,10 @@ func TestReloadOpensTheSavedSpaceWhenTheActiveOneIsGone(t *testing.T) {
 }
 
 func TestTheStatusBarShowsTheActiveSpacesKey(t *testing.T) {
-	f := spaceCatalog()
-	f.identity = "/home/me/.ssh/id_global"
-	f.spaceKeys = map[string]string{"acme": "/home/me/.ssh/id_acme"}
-	m := newStoreModel(t, f)
+	cfg := spaceConfig()
+	cfg.SelectedIdentity = "/home/me/.ssh/id_global"
+	cfg.SpaceIdentities = map[string]string{"acme": "/home/me/.ssh/id_acme"}
+	m := newStoreModel(t, newTestCatalog(t, spaceHosts, cfg))
 	if got := ansi.Strip(m.sessionStatus()); !strings.HasSuffix(got, "key: id_global") {
 		t.Errorf("default Space status %q, want the global key", got)
 	}
@@ -204,8 +225,8 @@ func TestTheStatusBarShowsTheActiveSpacesKey(t *testing.T) {
 }
 
 func TestCollapsingAGroupInAnotherSpaceHidesItsConnections(t *testing.T) {
-	f := spaceCatalog()
-	m := newStoreModel(t, f)
+	c := newSpaceCatalog(t)
+	m := newStoreModel(t, c)
 	press(m, text("2")...)
 	m.st.SetCursorGroup("data")
 	press(m, keyEnter)
@@ -213,7 +234,7 @@ func TestCollapsingAGroupInAnotherSpaceHidesItsConnections(t *testing.T) {
 	if !strings.Contains(list, "▸ 1 data") || strings.Contains(list, "db") {
 		t.Fatalf("acme list after collapsing data:\n%s", list)
 	}
-	if want := [][]string{{"acme/data"}}; !reflect.DeepEqual(f.collapsed, want) {
-		t.Errorf("saved %v, want %v", f.collapsed, want)
+	if got, want := c.config(t).CollapsedGroups, []string{"acme/data"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("saved %v, want %v", got, want)
 	}
 }

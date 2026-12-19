@@ -11,6 +11,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/sshctl/sshctl/internal/config"
 )
 
 // newPaneModel returns the 80x12 layout Workspace with alpha's Session open
@@ -57,7 +58,7 @@ func (l *inputLog) waitFor(t *testing.T, want string) {
 // keeps opts.ScrollbackLines of history, or 100 when it is not set.
 func paneModel(t *testing.T, opts Options, out string) (*Model, *Session, *inputLog) {
 	t.Helper()
-	opts.Catalog = &fakeCatalog{entries: []Entry{{Alias: "alpha"}, {Alias: "beta"}}}
+	opts.Catalog = entriesCatalog(t, []Entry{{Alias: "alpha"}, {Alias: "beta"}}, config.Config{})
 	if opts.ScrollbackLines <= 0 {
 		opts.ScrollbackLines = 100
 	}

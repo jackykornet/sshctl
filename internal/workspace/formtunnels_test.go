@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"github.com/sshctl/sshctl/internal/config"
 	"reflect"
 	"strings"
 	"testing"
@@ -32,7 +33,7 @@ func TestTheEditFormRoundTripsTunnels(t *testing.T) {
 	entries := storeEntries()
 	want := []Tunnel{panelTunnel, {LocalPort: 5433, RemoteHost: "10.0.0.5", RemotePort: 5432}}
 	entries[0].Tunnels = want
-	f := &fakeCatalog{entries: entries}
+	f := entriesCatalog(t, entries, config.Config{})
 	m := newStoreModel(t, f)
 	m.st.SetCursor("web")
 	press(m, text("e")...)
@@ -40,13 +41,13 @@ func TestTheEditFormRoundTripsTunnels(t *testing.T) {
 		t.Fatalf("Tunnels field = %q", got)
 	}
 	press(m, keyCtrlS)
-	if len(f.specs) != 1 || !reflect.DeepEqual(f.specs[0].Tunnels, want) {
-		t.Errorf("saved %+v, want the Tunnels unchanged", f.specs)
+	if got, _ := f.spec(t, "web"); len(f.saves) != 1 || !reflect.DeepEqual(got.Tunnels, want) {
+		t.Errorf("saves %v, web saved as %+v, want the Tunnels unchanged", f.saves, got)
 	}
 }
 
 func TestTheFormSavesTypedTunnels(t *testing.T) {
-	f := &fakeCatalog{entries: storeEntries()}
+	f := entriesCatalog(t, storeEntries(), config.Config{})
 	m := newStoreModel(t, f)
 	m.st.SetCursor("web")
 	press(m, text("a")...)
@@ -56,8 +57,8 @@ func TestTheFormSavesTypedTunnels(t *testing.T) {
 	if m.form() != nil {
 		t.Fatalf("form still open: %s", m.form().err)
 	}
-	if len(f.specs) != 1 || !reflect.DeepEqual(f.specs[0].Tunnels, []Tunnel{panelTunnel, cockpitTunnel}) {
-		t.Errorf("saved %+v, want panel and cockpit", f.specs)
+	if got, _ := f.spec(t, "api"); len(f.saves) != 1 || !reflect.DeepEqual(got.Tunnels, []Tunnel{panelTunnel, cockpitTunnel}) {
+		t.Errorf("saves %v, api saved as %+v, want panel and cockpit", f.saves, got)
 	}
 }
 
@@ -66,14 +67,14 @@ func TestTheFormSavesTypedTunnels(t *testing.T) {
 func TestTheFormEditsTunnelsOfAUserOwnedConnection(t *testing.T) {
 	entries := storeEntries()
 	entries[1].Tunnels = []Tunnel{panelTunnel}
-	f := &fakeCatalog{entries: entries}
+	f := entriesCatalog(t, entries, config.Config{})
 	m := newStoreModel(t, f)
 	m.st.SetCursor("mine")
 	press(m, text("e")...)
 	typeTunnels(t, m, "")
 	press(m, keyCtrlS)
-	if len(f.specs) != 1 || f.specs[0].Tunnels != nil || f.specs[0].Managed {
-		t.Errorf("saved %+v, want mine's metadata with no Tunnels", f.specs)
+	if got, _ := f.spec(t, "mine"); len(f.saves) != 1 || got.Tunnels != nil || got.Managed || got.Description != "hand written" {
+		t.Errorf("saves %v, mine saved as %+v, want mine's metadata with no Tunnels", f.saves, got)
 	}
 }
 
@@ -84,7 +85,7 @@ func TestTheFormRefusesABadTunnelAndSavesNothing(t *testing.T) {
 		{"42=8083", "only digits"},
 	} {
 		t.Run(tc.text, func(t *testing.T) {
-			f := &fakeCatalog{entries: storeEntries()}
+			f := entriesCatalog(t, storeEntries(), config.Config{})
 			m := newStoreModel(t, f)
 			m.st.SetCursor("web")
 			press(m, text("e")...)
@@ -92,8 +93,8 @@ func TestTheFormRefusesABadTunnelAndSavesNothing(t *testing.T) {
 			focusFormField(t, m, fieldDescription)
 			press(m, keyCtrlS)
 			form := m.form()
-			if form == nil || len(f.specs) != 0 {
-				t.Fatalf("saved %+v, want the form left open", f.specs)
+			if got, _ := f.spec(t, "web"); form == nil || got.Tunnels != nil {
+				t.Fatalf("web saved as %+v, want the form left open", got)
 			}
 			if !strings.Contains(form.err, tc.want) {
 				t.Errorf("error %q, want it to mention %q", form.err, tc.want)
@@ -107,7 +108,7 @@ func TestTheFormRefusesABadTunnelAndSavesNothing(t *testing.T) {
 
 func TestTheEditFormCanOpenOnTheTunnelsField(t *testing.T) {
 	for _, alias := range []string{"web", "mine"} {
-		m := newStoreModel(t, &fakeCatalog{entries: storeEntries()})
+		m := newStoreModel(t, entriesCatalog(t, storeEntries(), config.Config{}))
 		m.st.SetCursor(alias)
 		m.startEditAt(fieldTunnels)
 		f := m.form()

@@ -41,10 +41,18 @@ type boundKey struct {
 	// name is what the key does in a hint line, such as "close tab"; a key
 	// without one is left out of hints.
 	name string
+	// features lists the Experimental features the key runs. Dispatch
+	// refuses the key while one is off, and the help screen says which of
+	// its binding's are off, so both come from this one declaration
+	// (ADR-0007).
+	features []string
 }
 
 // as names k for hint lines.
 func (k boundKey) as(name string) boundKey { k.name = name; return k }
+
+// needs declares the Experimental features k runs.
+func (k boundKey) needs(features ...string) boundKey { k.features = features; return k }
 
 // A binding is one Workspace command: the keys that run it in each context,
 // and its help text. Key handling and the help screen both read bindings.
@@ -53,9 +61,6 @@ type binding struct {
 	help string
 	// section is the heading the help screen lists the binding under.
 	section section
-	// features lists the Experimental features the binding runs; the
-	// help screen says which of them are off.
-	features []string
 	// listOnly marks a binding that moves around the list (its cursor,
 	// Groups and filter), so it has no prefix keys (ADR-0007).
 	listOnly bool
@@ -176,10 +181,11 @@ var bindings = []binding{
 	},
 	{
 		// Each sshctl Action on a Connection runs in its own labelled tab.
-		keys:     each(inPrefix, on("i", followCursor(bootstrapTab)), on("p", followCursor(provisionTab))),
-		help:     "bootstrap / provision in its own tab",
-		section:  sectionEdit,
-		features: []string{catalog.FeatureBootstrap, catalog.FeatureProvision},
+		keys: each(inPrefix,
+			on("i", followCursor(actionTab(ActionBootstrap))).needs(catalog.FeatureBootstrap),
+			on("p", followCursor(provisionTab)).needs(catalog.FeatureProvision)),
+		help:    "bootstrap / provision in its own tab",
+		section: sectionEdit,
 	},
 	{
 		// Folded into one line so the help screen fits 80x24.
@@ -202,10 +208,9 @@ var bindings = []binding{
 		section: sectionEdit,
 	},
 	{
-		keys:     both(on("N", networkKey).as("network")),
-		help:     "set the group's or Space's network",
-		section:  sectionEdit,
-		features: []string{catalog.FeatureNetwork},
+		keys:    both(on("N", networkKey).as("network").needs(catalog.FeatureNetwork)),
+		help:    "set the group's or Space's network",
+		section: sectionEdit,
 	},
 	{
 		// Folded into one line so the help screen fits 80x24. r and x
@@ -404,7 +409,7 @@ func collapse(collapsed bool) action {
 
 // newTab opens a Session for the Active connection, or the one under the
 // cursor, running kind.
-func newTab(kind LaunchKind) action {
+func newTab(l Launch) action {
 	return func(m *Model, _ tea.KeyPressMsg) tea.Cmd {
 		target := m.st.Active()
 		if target == nil {
@@ -413,67 +418,71 @@ func newTab(kind LaunchKind) action {
 		if target == nil {
 			return nil
 		}
-		return m.open(target.Alias, Launch{Kind: kind})
+		return m.open(target.Alias, l)
 	}
 }
 
 // actionTab runs a in a new tab of the Active connection, or of the one
 // under the cursor while the list has focus.
-func actionTab(a Action) action {
+func actionTab(a Launch) action {
 	return func(m *Model, _ tea.KeyPressMsg) tea.Cmd {
 		target := m.moveTarget()
 		if target == nil {
-			return m.setStatus(fmt.Sprintf("no connection to %s", a), false)
+			return m.setStatus(fmt.Sprintf("no connection to %s", a.Action()), false)
 		}
-		return m.open(target.Alias, Launch{Action: a})
+		return m.open(target.Alias, a)
 	}
 }
 
-// bootstrapTab runs Bootstrap in a new tab of the Connection actionTab
-// would pick, and refuses at once, with no tab, while Bootstrap is off.
-func bootstrapTab(m *Model, msg tea.KeyPressMsg) tea.Cmd {
-	if err := m.features.Check(catalog.FeatureBootstrap); err != nil {
-		return m.setStatus(err.Error(), true)
+// features lists the Experimental features b's keys run, each once, in
+// the order its keys declare them.
+func (b binding) features() []string {
+	var out []string
+	for _, bound := range b.keys {
+		for _, bk := range bound {
+			for _, f := range bk.features {
+				if !slices.Contains(out, f) {
+					out = append(out, f)
+				}
+			}
+		}
 	}
-	return actionTab(ActionBootstrap)(m, msg)
+	return out
 }
 
 // helpText is b's help-screen text, saying which of its Experimental
 // features are off.
 func (m *Model) helpText(b binding) string {
 	var off []string
-	for _, f := range b.features {
-		if !m.features.On(f) {
+	features := b.features()
+	for _, f := range features {
+		if !m.st.Snapshot().Experimental.On(f) {
 			off = append(off, f)
 		}
 	}
 	switch {
 	case len(off) == 0:
 		return b.help
-	case len(off) == len(b.features):
+	case len(off) == len(features):
 		return b.help + " (experimental, off)"
 	}
 	return b.help + " (" + strings.Join(off, ", ") + " off)"
 }
 
 // provisionTab asks before running Provision in a new tab of the Connection
-// actionTab would pick. While Provision is off, or with a dotfiles setting
-// of none, it refuses at once, with no tab; with no repo set, the tab
-// itself asks for one.
+// actionTab would pick. With a dotfiles setting of none it refuses at
+// once, with no tab; with no repo set, the tab itself asks for one.
 func provisionTab(m *Model, _ tea.KeyPressMsg) tea.Cmd {
-	if err := m.features.Check(catalog.FeatureProvision); err != nil {
-		return m.setStatus(err.Error(), true)
-	}
 	target := m.moveTarget()
 	if target == nil {
-		return m.setStatus(fmt.Sprintf("no connection to %s", ActionProvision), false)
+		return m.setStatus(fmt.Sprintf("no connection to %s", ActionProvision.Action()), false)
 	}
 	alias := target.Alias
 	if _, err := m.opts.Catalog.ProvisionRepo(alias); err != nil && !errors.Is(err, catalog.ErrNoDotfiles) {
 		return m.setStatus(alias+": "+err.Error(), true)
 	}
 	m.ask(fmt.Sprintf("Provision %s with your dotfiles?", alias), func(m *Model) tea.Cmd {
-		return m.open(alias, Launch{Action: ActionProvision})
+		return m.open(alias, ActionProvision)
 	})
 	return nil
 }
@@ -524,7 +533,18 @@ func (m *Model) runBinding(ctx keyContext, msg tea.KeyPressMsg) (tea.Cmd, bool) 
 	if !ok {
 		return nil, false
 	}
-	return bk.run(m, msg), true
+	return m.runKey(bk, msg), true
+}
+
+// runKey runs bk for msg, or refuses on the status line, running nothing,
+// while one of its Experimental features is off.
+func (m *Model) runKey(bk boundKey, msg tea.KeyPressMsg) tea.Cmd {
+	for _, f := range bk.features {
+		if err := m.st.Snapshot().Experimental.Check(f); err != nil {
+			return m.setStatus(err.Error(), true)
+		}
+	}
+	return bk.run(m, msg)
 }
 
 // lookupBinding finds the binding for msg in ctx.
@@ -551,7 +571,7 @@ func (m *Model) listKey(msg tea.KeyPressMsg) tea.Cmd {
 			return cmd
 		}
 		if b, bk, ok := m.lookupBinding(inList, msg); ok && b.tunnelRows {
-			return bk.run(m, msg)
+			return m.runKey(bk, msg)
 		}
 		return nil
 	}

@@ -15,8 +15,8 @@ func TestSessionLabel(t *testing.T) {
 	}{
 		{"ssh", Session{}, "ssh"},
 		{"typed name", Session{Name: "logs"}, "logs"},
-		{"action", Session{Launch: Launch{Action: "provision"}}, "provision"},
-		{"typed name wins over the action", Session{Name: "dotfiles", Launch: Launch{Action: "provision"}}, "dotfiles"},
+		{"action", Session{Launch: ActionProvision}, "provision"},
+		{"typed name wins over the action", Session{Name: "dotfiles", Launch: ActionProvision}, "dotfiles"},
 	}
 	for _, tt := range tests {
 		if got := tt.sess.Label(); got != tt.want {
@@ -96,7 +96,7 @@ func TestReconnectKeepsTypedName(t *testing.T) {
 	press(m, keyEnter)
 	sess := m.st.Active().CurrentSession()
 	sess.Ended, sess.Name = true, "logs"
-	if err := m.sessions.reconnect(sess); err != nil {
+	if err := reconnectTab(m, sess); err != nil {
 		t.Fatal(err)
 	}
 	if sess.Name != "logs" {
@@ -112,7 +112,7 @@ func TestTabNamesGolden(t *testing.T) {
 	db := m.st.Get("db-main")
 	db.Sessions[1].Name = "logs"
 	m.st.MarkActivity(db.Sessions[1])
-	db.Sessions[2].Action = "provision"
+	db.Sessions[2].Launch = ActionProvision
 	endSession(m, db.Sessions[2], 255)
 	db.Sessions[3].Name = "vim notes.txt"
 	golden(t, "tab-names", m)

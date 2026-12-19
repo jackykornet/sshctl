@@ -12,6 +12,7 @@ import (
 	"github.com/sshctl/sshctl/internal/config"
 	"github.com/sshctl/sshctl/internal/network"
 	"github.com/sshctl/sshctl/internal/tunnel"
+	"github.com/sshctl/sshctl/internal/workspace"
 )
 
 // networkTree is an app whose Space default needs the Network acme and
@@ -138,23 +139,6 @@ func TestGroupConnectOpensWhatIsReachable(t *testing.T) {
 	}
 }
 
-// TestReachableProbesEachNetworkOnce: aliases that need different Networks
-// are split by whether theirs answers, and each Network is probed once.
-func TestReachableProbesEachNetworkOnce(t *testing.T) {
-	a, _, _, probed := networkTree(t, "10.9.0.1:22")
-	snap, err := a.catalog().Snapshot()
-	if err != nil {
-		t.Fatal(err)
-	}
-	ok, skipped := a.reachable(snap, []string{"web", "db", "web"})
-	if !slices.Equal(ok, []string{"db"}) || len(skipped) != 2 {
-		t.Errorf("reachable = %v, %v, want db and web skipped twice", ok, skipped)
-	}
-	if got := probed(); !slices.Equal(got, []string{"10.9.0.1:22", "dc01.acme.local:389"}) {
-		t.Errorf("probed %v, want each Network once", got)
-	}
-}
-
 func TestNetworkCommands(t *testing.T) {
 	a, out := cliTree(t, "Host web\n", config.New(), "")
 	a.probe = func(_ context.Context, addr string) error {
@@ -225,19 +209,23 @@ func TestNetworkCommands(t *testing.T) {
 	}
 }
 
-// TestTheWorkspaceChecksTheSameNetwork: the Workspace's check probes the
-// Network the CLI would, and reports none for a Connection that needs none.
+// TestTheWorkspaceChecksTheSameNetwork: the Workspace's Launch seam probes
+// the Networks the CLI would, once each, and none while the feature is off.
 func TestTheWorkspaceChecksTheSameNetwork(t *testing.T) {
 	a, _, _, probed := networkTree(t, "10.9.0.1:22")
-	check, ok := a.workspaceOptions().Network("web")
-	if !ok || check.Name != "acme" {
-		t.Fatalf("Network(web) = %+v, %v, want acme", check, ok)
+	p, err := a.workspaceOptions().Launch.Plan([]string{"web", "db"}, workspace.LaunchShell)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := check.Probe(); err == nil || err.Error() != "web needs network acme: dc01.acme.local:389 does not answer" {
-		t.Errorf("Probe = %v, want acme down", err)
+	if !slices.Equal(p.Networks, []string{"acme", "globex"}) {
+		t.Fatalf("Networks = %v, want acme and globex", p.Networks)
 	}
-	if check, ok := a.workspaceOptions().Network("db"); !ok || check.Probe() != nil {
-		t.Errorf("Network(db) = %+v, %v, want globex, up", check, ok)
+	rs := p.Wait()
+	if err := rs[0].Err; err == nil || err.Error() != "web needs network acme: dc01.acme.local:389 does not answer" {
+		t.Errorf("web = %v, want acme down", err)
+	}
+	if rs[1].Err != nil || len(rs[1].Argv) == 0 {
+		t.Errorf("db = %+v, want its ssh: globex answers", rs[1])
 	}
 	if got := probed(); !slices.Equal(got, []string{"10.9.0.1:22", "dc01.acme.local:389"}) {
 		t.Errorf("probed %v", got)
@@ -245,8 +233,8 @@ func TestTheWorkspaceChecksTheSameNetwork(t *testing.T) {
 	if err := a.catalog().SetFeature(config.FeatureNetwork, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := a.workspaceOptions().Network("web"); ok {
-		t.Error("Network(web) with the feature off reports a check")
+	if p, err := a.workspaceOptions().Launch.Plan([]string{"web"}, workspace.LaunchShell); err != nil || len(p.Networks) != 0 {
+		t.Errorf("Plan(web) with the feature off = %v, %v, want no Network", p.Networks, err)
 	}
 }
 

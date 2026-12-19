@@ -58,6 +58,10 @@ _Avoid_: Tag, label, theme
 A named network that some Connections can only be reached on, such as a customer's office or VPN, with a **probe**: a `host:port` that answers only on that network. A Space or a Group chooses the Network its Connections need (a Group's choice wins, and a Group can say none or inherit its Space's); a Connection has none of its own. Before sshctl starts ssh to a Connection that needs one, it probes the Network and refuses at once when the probe does not answer (ADR-0014). sshctl only checks; it never starts or stops a VPN.
 _Avoid_: VPN (a Network may be an office too), check host, profile
 
+**Launch**:
+sshctl starting ssh for one or more Connections: a login, a Connection's Tunnels, or an action such as Bootstrap or Provision. Every Launch, from the command line or the Workspace, is refused for an Orphaned connection, and when the Network a Connection needs does not answer (ADR-0014). A Launch of several Connections probes each Network they need once.
+_Avoid_: Start, run, connect (a command, one kind of Launch)
+
 **History**:
 The 20 most recently opened Connections across all Spaces, most recent first. A Connection is opened when a Workspace Session for it starts or when sshctl connects to it from the command line.
 _Avoid_: Recents, log

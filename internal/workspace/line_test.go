@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/sshctl/sshctl/internal/config"
 )
 
 var (
@@ -94,17 +95,17 @@ func TestLinePasteInsertsAtTheCursorWithoutLineBreaks(t *testing.T) {
 
 // #43: a typo in the connection form is fixed in place.
 func TestFormFieldsEditAtTheCursor(t *testing.T) {
-	f := &fakeCatalog{entries: storeEntries()}
+	f := entriesCatalog(t, storeEntries(), config.Config{})
 	m := newStoreModel(t, f)
 	m.st.SetCursor("web")
 	press(m, text("e")...)
 	// Alias "web": fix it to "wxeb", then HostName "10.0.0.1" to "10.9.0.1".
 	press(m, keys(keyLeft, keyLeft, "x", keyDown, keyHome, keyRight, keyRight, keyRight, keyDelete, "9")...)
 	press(m, keyCtrlS)
-	if len(f.specs) != 1 {
-		t.Fatalf("saved %d specs, want 1", len(f.specs))
+	if len(f.saves) != 1 {
+		t.Fatalf("saves = %v, want 1", f.saves)
 	}
-	if got := f.specs[0]; got.Alias != "wxeb" || got.Host.HostName != "10.9.0.1" {
+	if got, _ := f.spec(t, "wxeb"); got.Alias != "wxeb" || got.Host.HostName != "10.9.0.1" {
 		t.Errorf("saved alias %q hostname %q, want wxeb and 10.9.0.1", got.Alias, got.Host.HostName)
 	}
 }
@@ -113,8 +114,8 @@ func TestGroupPromptEditsAtTheCursor(t *testing.T) {
 	m, f := newGroupModel(t)
 	press(m, keyPrefix, text("e")[0]) // rename web, prefilled
 	press(m, keys(keyHome, "my-", keyEnter)...)
-	if want := []string{"rename web→my-web"}; !reflect.DeepEqual(f.groupOps, want) {
-		t.Fatalf("group calls = %v, want %v", f.groupOps, want)
+	if got, want := storedGroups(t, f), []string{"my-web", "batch"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("stored Groups = %v, want %v", got, want)
 	}
 }
 
@@ -123,8 +124,8 @@ func TestMovePromptEditsAtTheCursor(t *testing.T) {
 	m.st.SetCursor("alpha")
 	press(m, keyPrefix, text("m")[0]) // prefilled with alpha's group, web
 	press(m, keys(keyHome, "batch", keyDelete, keyDelete, keyDelete, keyEnter)...)
-	if want := [][2]string{{"alpha", "batch"}}; !reflect.DeepEqual(f.moves, want) {
-		t.Fatalf("saved %v, want %v (status %q)", f.moves, want, m.status)
+	if got := storedGroup(t, f, "alpha"); got != "batch" {
+		t.Fatalf("saved alpha in %q, want batch (status %q)", got, m.status)
 	}
 }
 
@@ -144,7 +145,7 @@ func TestFilterEditsAtTheCursor(t *testing.T) {
 }
 
 func TestFormDrawsTheCursorInsideTheValue(t *testing.T) {
-	m := newStoreModel(t, &fakeCatalog{entries: storeEntries()})
+	m := newStoreModel(t, entriesCatalog(t, storeEntries(), config.Config{}))
 	m.st.SetCursor("web")
 	press(m, text("e")...)
 	press(m, keyDown, keyLeft, keyLeft)

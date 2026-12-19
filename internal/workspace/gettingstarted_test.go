@@ -5,12 +5,13 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/sshctl/sshctl/internal/config"
 )
 
 // newEmptyModel is a Workspace with no Connections at all, w by h.
 func newEmptyModel(t *testing.T, w, h int) *Model {
 	t.Helper()
-	m, err := New(Options{Catalog: &fakeCatalog{identity: "/home/me/.ssh/id_ed25519"}})
+	m, err := New(Options{Catalog: entriesCatalog(t, nil, config.Config{State: config.State{SelectedIdentity: "/home/me/.ssh/id_ed25519"}})})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,11 +61,10 @@ func TestAnEmptySpaceDoesNotSaySSHConfigIsEmpty(t *testing.T) {
 // where a adds a Group: the getting-started screen says so, not that it
 // adds a Connection.
 func TestGettingStartedOnAGroupHeaderNamesWhatAAdds(t *testing.T) {
-	m, err := New(Options{Catalog: &fakeCatalog{
-		entries:     []Entry{{Alias: "web"}},
-		spaces:      []Space{{Name: "idle", Number: 5}},
-		spaceGroups: []Group{{Name: "prod", Space: "idle"}},
-	}})
+	m, err := New(Options{Catalog: entriesCatalog(t, []Entry{{Alias: "web"}}, config.Config{
+		Spaces: []config.Space{{Name: "default", Number: 1, Default: true}, {Name: "idle", Number: 5}},
+		Groups: []config.Group{{Name: "prod", Space: "idle"}},
+	})})
 	if err != nil {
 		t.Fatal(err)
 	}

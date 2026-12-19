@@ -344,12 +344,12 @@ func TestKeyUseSpaceSelectsTheKeyTheSpacesConnectionsUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	for alias, want := range map[string]string{"db": acme, "web": global} {
-		got, err := a.sessionCommand(alias, workspace.Launch{})
+		got, err := workspaceLaunch(t, a, alias, workspace.LaunchShell)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if !slices.Equal(got, []string{"ssh", "-i", want, alias}) {
-			t.Errorf("sessionCommand(%s) = %q, want ssh -i %s", alias, got, want)
+			t.Errorf("Launch(%s) = %q, want ssh -i %s", alias, got, want)
 		}
 	}
 	if err := a.execute([]string{"key", "use", "--space", "acme", "none"}); err != nil {

@@ -4,6 +4,8 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+
+	"github.com/sshctl/sshctl/internal/catalog"
 )
 
 func aliases[T Row | *Connection](rows []T) []string {
@@ -34,24 +36,31 @@ func rowNames(rows []Row) []string {
 	return out
 }
 
+// apply applies the State's Snapshot as change leaves it, as a reload does.
+func apply(s *State, change func(*Snapshot)) {
+	snap := s.Snapshot()
+	change(&snap)
+	s.Apply(snap)
+}
+
 func sample() *State {
-	return NewState([]Entry{
+	return NewState(Snapshot{Entries: []Entry{
 		{Alias: "staging", Group: "web"},
 		{Alias: "prod-web", Description: "public site", Group: "web"},
 		{Alias: "db-main", Description: "postgres"},
 		{Alias: "old-box", Description: "retired", Orphaned: true},
-	})
+	}})
 }
 
 func TestGroupToOpenListsClosedLoadedMembersInListOrder(t *testing.T) {
-	s := NewState([]Entry{
+	s := NewState(Snapshot{Entries: []Entry{
 		{Alias: "web-2", Group: "web"},
 		{Alias: "web-1", Group: "web"},
 		{Alias: "web-open", Group: "web"},
 		{Alias: "web-gone", Group: "web", Orphaned: true},
 		{Alias: "db", Group: "data"},
 		{Alias: "loose"},
-	})
+	}})
 	mustOpen(t, s, "web-open")
 	mustOpen(t, s, "db")
 	s.SetFilter("loose") // the filter must not hide group members
@@ -71,13 +80,13 @@ func TestGroupToOpenListsClosedLoadedMembersInListOrder(t *testing.T) {
 }
 
 func TestRowsListGroupsThenUngroupedAndNeverReorderOnOpen(t *testing.T) {
-	s := NewState([]Entry{
+	s := NewState(Snapshot{Entries: []Entry{
 		{Alias: "zed", Group: "batch"},
 		{Alias: "staging", Group: "web"},
 		{Alias: "prod-web", Group: "web"},
 		{Alias: "db-main"},
 		{Alias: "old-box", Orphaned: true},
-	})
+	}})
 	want := []string{"[batch]", "zed", "[web]", "prod-web", "staging", "[]", "db-main", "old-box"}
 	if got := rowNames(s.Rows()); !reflect.DeepEqual(got, want) {
 		t.Fatalf("rows = %v, want %v", got, want)
@@ -90,7 +99,7 @@ func TestRowsListGroupsThenUngroupedAndNeverReorderOnOpen(t *testing.T) {
 }
 
 func TestRowsWithoutGroupsHaveNoHeaders(t *testing.T) {
-	s := NewState([]Entry{{Alias: "b"}, {Alias: "a"}})
+	s := NewState(Snapshot{Entries: []Entry{{Alias: "b"}, {Alias: "a"}}})
 	s.ShowUngrouped(true) // there is no group to drag out of
 	if got, want := rowNames(s.Rows()), []string{"a", "b"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("rows = %v, want %v", got, want)
@@ -205,13 +214,6 @@ func TestEndedSessionKeepsConnectionOpen(t *testing.T) {
 	}
 }
 
-func TestOrphanedConnectionCannotOpen(t *testing.T) {
-	s := sample()
-	if _, err := s.OpenSession("old-box"); !errors.Is(err, ErrOrphaned) {
-		t.Fatalf("err = %v, want ErrOrphaned", err)
-	}
-}
-
 func TestFilterKeepsOpenConnectionsVisible(t *testing.T) {
 	s := sample()
 	mustOpen(t, s, "db-main")
@@ -235,7 +237,7 @@ func TestFilterKeepsOpenConnectionsVisible(t *testing.T) {
 func TestReloadKeepsOpenSessionsAndOrphansVanishedHosts(t *testing.T) {
 	s := sample()
 	mustOpen(t, s, "staging")
-	s.Reload([]Entry{{Alias: "prod-web"}, {Alias: "new-host"}})
+	apply(s, func(snap *Snapshot) { snap.Entries = []Entry{{Alias: "prod-web"}, {Alias: "new-host"}} })
 	st := s.Get("staging")
 	if st == nil || !st.Orphaned || len(st.Sessions) != 1 {
 		t.Fatalf("staging should stay open and become orphaned: %#v", st)
@@ -343,13 +345,13 @@ func mustOpen(t *testing.T, s *State, alias string) *Session {
 }
 
 func TestRowsListStoredGroupsInOrderIncludingEmptyOnes(t *testing.T) {
-	s := NewState([]Entry{
+	s := NewState(Snapshot{Entries: []Entry{
 		{Alias: "zed", Group: "batch"},
 		{Alias: "web-1", Group: "web"},
 		{Alias: "stray", Group: "adhoc"}, // no record: listed after the stored Groups
 		{Alias: "loose"},
-	})
-	s.SetGroups([]Group{{Name: "web"}, {Name: "spare"}, {Name: "batch"}})
+	}})
+	apply(s, func(snap *Snapshot) { snap.Groups = []Group{{Name: "web"}, {Name: "spare"}, {Name: "batch"}} })
 	want := []string{"[web]", "web-1", "[spare]", "[batch]", "zed", "[adhoc]", "stray", "[]", "loose"}
 	if got := rowNames(s.Rows()); !reflect.DeepEqual(got, want) {
 		t.Fatalf("rows = %v, want %v", got, want)
@@ -361,8 +363,8 @@ func TestRowsListStoredGroupsInOrderIncludingEmptyOnes(t *testing.T) {
 }
 
 func TestOnlyEmptyGroupsStillShowHeaders(t *testing.T) {
-	s := NewState([]Entry{{Alias: "a"}})
-	s.SetGroups([]Group{{Name: "spare"}})
+	s := NewState(Snapshot{Entries: []Entry{{Alias: "a"}}})
+	apply(s, func(snap *Snapshot) { snap.Groups = []Group{{Name: "spare"}} })
 	if got, want := rowNames(s.Rows()), []string{"[spare]", "[]", "a"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("rows = %v, want %v", got, want)
 	}
@@ -374,26 +376,25 @@ func TestOnlyEmptyGroupsStillShowHeaders(t *testing.T) {
 // What the user types for a Group is a Group number (its position among
 // the stored Groups, 0 for ungrouped) or a name.
 func TestResolveGroupTakesANumberOrAName(t *testing.T) {
-	s := NewState([]Entry{{Alias: "stray", Group: "adhoc"}})
-	s.SetGroups([]Group{{Name: "prod"}, {Name: "staging"}})
+	s := NewState(Snapshot{Entries: []Entry{{Alias: "stray", Group: "adhoc"}}})
+	apply(s, func(snap *Snapshot) { snap.Groups = []Group{{Name: "prod"}, {Name: "staging"}} })
 	tests := []struct {
 		in, want string
-		ok       bool
+		err      error
 	}{
-		{"1", "prod", true},
-		{"2", "staging", true},
-		{"0", "", true},
-		{"", "", true},
-		{"3", "", false}, // adhoc has no record, so no number
-		{"01", "prod", true},
-		{"staging", "staging", true},
-		{"new", "new", true},
-		{"prod2", "prod2", true},
+		{"1", "prod", nil},
+		{"2", "staging", nil},
+		{"0", "", nil},
+		{"3", "", catalog.ErrUnknownGroupNumber}, // adhoc has no record, so no number
+		{"01", "prod", nil},
+		{"staging", "staging", nil},
+		{"new", "", catalog.ErrUnknownGroup}, // the caller offers to create it
+		{"adhoc", "", catalog.ErrUnknownGroup},
 	}
 	for _, tt := range tests {
-		got, ok := s.ResolveGroup(tt.in)
-		if got != tt.want || ok != tt.ok {
-			t.Errorf("ResolveGroup(%q) = %q, %v; want %q, %v", tt.in, got, ok, tt.want, tt.ok)
+		got, err := s.ResolveGroup(tt.in)
+		if got != tt.want || !errors.Is(err, tt.err) || (err == nil) != (tt.err == nil) {
+			t.Errorf("ResolveGroup(%q) = %q, %v; want %q, %v", tt.in, got, err, tt.want, tt.err)
 		}
 	}
 }
@@ -402,14 +403,18 @@ func TestResolveGroupTakesANumberOrAName(t *testing.T) {
 // loose) and Space acme (db in Group prod, its own Group web holding api,
 // and the empty Group spare), showing home.
 func spaced() *State {
-	s := NewState([]Entry{
+	s := NewState(Snapshot{Entries: []Entry{
 		{Alias: "web-1", Group: "web"},
 		{Alias: "loose"},
 		{Alias: "db", Space: "acme", Group: "prod"},
 		{Alias: "api", Space: "acme", Group: "web"},
+	}})
+	apply(s, func(snap *Snapshot) {
+		snap.Spaces = []Space{{Name: "home", Number: 1, Default: true}, {Name: "acme", Number: 2}}
 	})
-	s.SetSpaces([]Space{{Name: "home", Number: 1, Default: true}, {Name: "acme", Number: 2}}, "")
-	s.SetGroups([]Group{{Name: "web"}, {Name: "prod", Space: "acme"}, {Name: "web", Space: "acme"}, {Name: "spare", Space: "acme"}})
+	apply(s, func(snap *Snapshot) {
+		snap.Groups = []Group{{Name: "web"}, {Name: "prod", Space: "acme"}, {Name: "web", Space: "acme"}, {Name: "spare", Space: "acme"}}
+	})
 	return s
 }
 
@@ -425,11 +430,33 @@ func TestRowsShowOnlyTheActiveSpace(t *testing.T) {
 	if got := s.GroupPosition("spare"); got != 3 {
 		t.Errorf("acme's Group number of spare = %d, want 3", got)
 	}
-	if got, ok := s.ResolveGroup("2"); !ok || got != "web" {
-		t.Errorf("acme's Group 2 = %q, %v; want web", got, ok)
+	if got, err := s.ResolveGroup("2"); err != nil || got != "web" {
+		t.Errorf("acme's Group 2 = %q, %v; want web", got, err)
 	}
 	if got := aliases(s.Members("web")); !reflect.DeepEqual(got, []string{"api"}) {
 		t.Errorf("acme's web members = %v, want [api]", got)
+	}
+}
+
+// Applying a later Snapshot, as a reload does, keeps the active Space and
+// the collapsed Groups the State has, whatever the Snapshot says.
+func TestApplyKeepsTheActiveSpaceAndCollapsedGroups(t *testing.T) {
+	snap := Snapshot{
+		Entries:     []Entry{{Alias: "web-1", Group: "web"}, {Alias: "db", Space: "acme", Group: "prod"}},
+		Spaces:      []Space{{Name: "home", Number: 1, Default: true}, {Name: "acme", Number: 2}},
+		Groups:      []Group{{Name: "web"}, {Name: "prod", Space: "acme"}},
+		ActiveSpace: "acme",
+		Collapsed:   []string{catalog.CollapsedKey("", "web")},
+	}
+	s := NewState(snap)
+	if s.Space() != "acme" || !reflect.DeepEqual(s.CollapsedGroups(), snap.Collapsed) {
+		t.Fatalf("NewState: Space %q, collapsed %v; want acme and %v", s.Space(), s.CollapsedGroups(), snap.Collapsed)
+	}
+	s.SetSpace("")
+	s.SetCollapsed("web", false)
+	s.Apply(snap)
+	if s.Space() != "" || len(s.CollapsedGroups()) != 0 {
+		t.Errorf("after Apply: Space %q, collapsed %v; want the default Space and none", s.Space(), s.CollapsedGroups())
 	}
 }
 
@@ -507,7 +534,9 @@ func TestEachSpaceKeepsItsActiveConnectionAndCyclesWithinIt(t *testing.T) {
 
 func TestSpaceTabsMarkTheActiveSpaceAndLiveSessions(t *testing.T) {
 	s := spaced()
-	s.SetSpaces([]Space{{Name: "home", Number: 1, Default: true}, {Name: "acme", Number: 2}, {Name: "idle", Number: 3}}, "")
+	apply(s, func(snap *Snapshot) {
+		snap.Spaces = []Space{{Name: "home", Number: 1, Default: true}, {Name: "acme", Number: 2}, {Name: "idle", Number: 3}}
+	})
 	sess := mustOpen(t, s, "web-1")
 	s.SetSpace("acme")
 	want := []SpaceTab{{Name: "home", Number: 1, Live: true}, {Name: "acme", Ref: "acme", Number: 2, Active: true}, {Name: "idle", Ref: "idle", Number: 3}}
@@ -522,7 +551,6 @@ func TestSpaceTabsMarkTheActiveSpaceAndLiveSessions(t *testing.T) {
 
 func TestSwitchingToASpaceWithNothingOpenPutsTheCursorOnItsFirstRow(t *testing.T) {
 	s := spaced()
-	s.SetSpaces([]Space{{Name: "home", Number: 1, Default: true}, {Name: "acme", Number: 2}}, "")
 	s.SetCursorGroup("web") // acme has a Group web too
 	s.SetSpace("acme")
 	if r, ok := s.CursorRow(); !ok || !r.Header() || r.Group != "prod" {
@@ -616,8 +644,8 @@ func TestResolveSpaceTakesANumberOrAName(t *testing.T) {
 		{"", "", false},
 	}
 	for _, tt := range tests {
-		got, ok := s.ResolveSpace(tt.in)
-		if got != tt.want || ok != tt.ok {
+		got, err := s.ResolveSpace(tt.in)
+		if ok := err == nil; got != tt.want || ok != tt.ok || !ok && !errors.Is(err, catalog.ErrUnknownSpace) {
 			t.Errorf("ResolveSpace(%q) = %q, %v; want %q, %v", tt.in, got, ok, tt.want, tt.ok)
 		}
 	}
@@ -626,7 +654,9 @@ func TestResolveSpaceTakesANumberOrAName(t *testing.T) {
 func TestSpacesKeepTheirOwnNumbers(t *testing.T) {
 	s := spaced()
 	// home is 4 and acme 2; Spaces 1 and 3 are free; far has no number.
-	s.SetSpaces([]Space{{Name: "acme", Number: 2}, {Name: "home", Number: 4, Default: true}, {Name: "far"}}, "")
+	apply(s, func(snap *Snapshot) {
+		snap.Spaces = []Space{{Name: "acme", Number: 2}, {Name: "home", Number: 4, Default: true}, {Name: "far"}}
+	})
 	for _, tt := range []struct {
 		n    int
 		want string
@@ -636,7 +666,7 @@ func TestSpacesKeepTheirOwnNumbers(t *testing.T) {
 			t.Errorf("SpaceRef(%d) = %q, %v; want %q, %v", tt.n, got, ok, tt.want, tt.ok)
 		}
 	}
-	if got, ok := s.ResolveSpace("3"); ok {
+	if got, err := s.ResolveSpace("3"); err == nil {
 		t.Errorf("ResolveSpace(3) = %q on a free number", got)
 	}
 	want := []SpaceTab{{Number: 1}, {Name: "acme", Ref: "acme", Number: 2}, {Number: 3}, {Name: "home", Number: 4, Active: true},
@@ -651,11 +681,12 @@ func TestGroupNumbersResolveWithinTheSpaceGiven(t *testing.T) {
 	if got := s.SpaceGroups("acme"); !reflect.DeepEqual(got, []string{"prod", "web", "spare"}) {
 		t.Errorf("SpaceGroups(acme) = %v, want [prod web spare]", got)
 	}
-	if got, ok := s.ResolveGroupIn("acme", "3"); !ok || got != "spare" {
-		t.Errorf("ResolveGroupIn(acme, 3) = %q, %v; want spare", got, ok)
+	if got, err := s.ResolveGroupIn("acme", "3"); err != nil || got != "spare" {
+		t.Errorf("ResolveGroupIn(acme, 3) = %q, %v; want spare", got, err)
 	}
-	if _, ok := s.ResolveGroupIn("", "3"); ok {
-		t.Error("ResolveGroupIn(home, 3) resolved; home has one Group")
+	want := "no group number 3 in Space home; its groups are 1 web"
+	if _, err := s.ResolveGroupIn("", "3"); err == nil || err.Error() != want {
+		t.Errorf("ResolveGroupIn(home, 3) = %v, want the catalog's %s", err, want)
 	}
 }
 
@@ -664,11 +695,13 @@ func TestAnActiveConnectionMovedToAnotherSpaceStaysActiveThere(t *testing.T) {
 	if _, err := s.OpenSession("loose"); err != nil {
 		t.Fatal(err)
 	}
-	s.Reload([]Entry{
-		{Alias: "web-1", Group: "web"},
-		{Alias: "loose", Space: "acme"}, // moved, with its Session
-		{Alias: "db", Space: "acme", Group: "prod"},
-		{Alias: "api", Space: "acme", Group: "web"},
+	apply(s, func(snap *Snapshot) {
+		snap.Entries = []Entry{
+			{Alias: "web-1", Group: "web"},
+			{Alias: "loose", Space: "acme"}, // moved, with its Session
+			{Alias: "db", Space: "acme", Group: "prod"},
+			{Alias: "api", Space: "acme", Group: "web"},
+		}
 	})
 	if c := s.Active(); c != nil {
 		t.Errorf("home's Active connection = %s, want none once loose left", c.Alias)
@@ -702,5 +735,23 @@ func TestOtherSpaceNumber(t *testing.T) {
 	s.SetSpace("acme")
 	if got := s.OtherSpaceNumber("loose", ""); got != 1 {
 		t.Errorf("from acme, loose is in Space %d, want 1", got)
+	}
+}
+
+func TestOwnNetworkIsWhatTheSpaceOrGroupStores(t *testing.T) {
+	s := NewState(Snapshot{
+		Spaces: []Space{{Name: "default", Default: true, Network: "office"}, {Name: "acme", Network: "vpn"}},
+		Groups: []Group{{Space: "acme", Name: "prod"}, {Space: "acme", Name: "lab", Network: "none"}},
+	})
+	for _, tc := range []struct{ ref, group, want string }{
+		{"", "", "office"},
+		{"acme", "", "vpn"},
+		{"acme", "prod", ""},
+		{"acme", "lab", "none"},
+		{"gone", "", ""},
+	} {
+		if got := s.OwnNetwork(tc.ref, tc.group); got != tc.want {
+			t.Errorf("OwnNetwork(%q, %q) = %q, want %q", tc.ref, tc.group, got, tc.want)
+		}
 	}
 }
