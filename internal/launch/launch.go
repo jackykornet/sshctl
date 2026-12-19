@@ -21,7 +21,25 @@ type Kind int
 const (
 	// Login is an ssh session, interactive or running a remote command.
 	Login Kind = iota
+	// Tunnels runs a Connection's Tunnels (ADR-0012); a Connection with
+	// none is refused with ErrNoTunnels.
+	Tunnels
+	// Action is an sshctl action on a Connection, such as Bootstrap or
+	// Provision, which builds its own ssh commands from the Target.
+	Action
 )
+
+func (k Kind) String() string {
+	switch k {
+	case Login:
+		return "login"
+	case Tunnels:
+		return "tunnels"
+	case Action:
+		return "action"
+	}
+	return fmt.Sprintf("Kind(%d)", int(k))
+}
 
 // The refusals, which a *Refusal wraps; a Network that does not answer is
 // refused with a *network.DownError. Callers test for them with errors.Is
@@ -32,10 +50,12 @@ var (
 	// ErrNotAConnection refuses an alias that is no Connection, for every
 	// kind but a Login.
 	ErrNotAConnection = errors.New("not a Connection")
+	// ErrNoTunnels refuses a Tunnels Launch of a Connection with no Tunnels.
+	ErrNoTunnels = errors.New("no tunnels")
 )
 
-// Refusal is why Plan refuses alias: Err is ErrOrphaned or
-// ErrNotAConnection.
+// Refusal is why Plan refuses alias: Err is ErrOrphaned, ErrNotAConnection
+// or ErrNoTunnels.
 type Refusal struct {
 	Alias string
 	Err   error
@@ -47,6 +67,8 @@ func (r *Refusal) Error() string {
 		return r.Alias + " is missing from ssh_config"
 	case ErrNotAConnection:
 		return r.Alias + " is not a Connection"
+	case ErrNoTunnels:
+		return r.Alias + " has no tunnels"
 	}
 	return fmt.Sprintf("%s: %v", r.Alias, r.Err)
 }
@@ -80,6 +102,12 @@ func (t Target) LoginArgs(remote ...string) []string {
 	return append(openssh.ConnectArgs(t.Alias, t.Identity), remote...)
 }
 
+// TunnelArgs returns the ssh -N command line that runs t's Tunnels; batch
+// adds BatchMode, for a Launch with no terminal to prompt in.
+func (t Target) TunnelArgs(batch bool) []string {
+	return openssh.TunnelArgs(t.Alias, t.Identity, t.Tunnels, batch)
+}
+
 // Result is one alias's Target, or why its Launch is refused: a *Refusal
 // or a *network.DownError. Target.Alias is set either way.
 type Result struct {
@@ -101,9 +129,10 @@ type Plan struct {
 }
 
 // Plan plans a Launch of kind for aliases, in order, from the config alone:
-// it refuses an Orphaned connection, and an alias that is no Connection
-// unless kind is Login, which takes it with the global Selected identity
-// and no Network, as ssh would.
+// it refuses an Orphaned connection, a Connection with no Tunnels for a
+// Tunnels Launch, and an alias that is no Connection unless kind is Login,
+// which takes it with the global Selected identity and no Network, as ssh
+// would.
 func (l *Launcher) Plan(aliases []string, kind Kind) (*Plan, error) {
 	snap, err := l.catalog.Snapshot()
 	if err != nil {
@@ -122,6 +151,9 @@ func (l *Launcher) Plan(aliases []string, kind Kind) (*Plan, error) {
 			continue
 		case e.Orphaned:
 			p.results[i].Err = &Refusal{Alias: alias, Err: ErrOrphaned}
+			continue
+		case kind == Tunnels && len(e.Tunnels) == 0:
+			p.results[i].Err = &Refusal{Alias: alias, Err: ErrNoTunnels}
 			continue
 		}
 		p.results[i].Target.Identity = snap.SpaceIdentity(e.Space)
