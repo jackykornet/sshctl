@@ -51,6 +51,8 @@ func (k boundKey) as(name string) boundKey { k.name = name; return k }
 type binding struct {
 	keys [numContexts][]boundKey
 	help string
+	// section is the heading the help screen lists the binding under.
+	section section
 	// features lists the Experimental features the binding runs; the
 	// help screen says which of them are off.
 	features []string
@@ -63,27 +65,57 @@ type binding struct {
 	tunnelRows bool
 }
 
-// bindings lists every Workspace key binding, in help-screen order.
+// A section is a heading of the help screen. The zero value is no
+// section, so a binding declared without one is caught by a test.
+type section int
+
+const (
+	sectionNone section = iota
+	sectionList
+	sectionTabs
+	sectionSpaces
+	sectionEdit
+	sectionWorkspace
+)
+
+// sections are the help screen's headings, in the order it shows them.
+var sections = []struct {
+	section section
+	title   string
+}{
+	{sectionList, "List"},
+	{sectionTabs, "Tabs and Sessions"},
+	{sectionSpaces, "Spaces"},
+	{sectionEdit, "Connections and Groups"},
+	{sectionWorkspace, "Workspace"},
+}
+
+// bindings lists every Workspace key binding. The help screen shows them
+// by section (see sections), in this order within each.
 var bindings = []binding{
 	{
 		keys:       each(inList, on("up", moveCursor(-1)), on("down", moveCursor(1)), on("k", moveCursor(-1)), on("j", moveCursor(1))),
 		help:       "move the cursor",
+		section:    sectionList,
 		listOnly:   true,
 		tunnelRows: true,
 	},
 	{
 		keys:     named(keysIn(inList, func(m *Model, _ tea.KeyPressMsg) tea.Cmd { return m.enter() }, openKey, "space"), "open"),
 		help:     "open or switch to a connection, or toggle a group",
+		section:  sectionList,
 		listOnly: true,
 	},
 	{
 		keys:     each(inList, on("left", collapse(true)), on("right", collapse(false)), on("h", collapse(true)), on("l", collapse(false))),
 		help:     "on a group: collapse / expand it",
+		section:  sectionList,
 		listOnly: true,
 	},
 	{
 		keys:     each(inList, on("shift+up", shiftGroup(-1)), on("shift+down", shiftGroup(1)), on("K", shiftGroup(-1)), on("J", shiftGroup(1))),
 		help:     "on a group: move it up / down (or drag its header)",
+		section:  sectionList,
 		listOnly: true,
 	},
 	{
@@ -93,22 +125,26 @@ var bindings = []binding{
 			return nil
 		}).as("filter")),
 		help:       "filter the connection list",
+		section:    sectionList,
 		tunnelRows: true,
 	},
 	{
 		keys:       keysIn(inList, func(m *Model, _ tea.KeyPressMsg) tea.Cmd { m.st.SetFilter(""); return nil }, "esc"),
 		help:       "clear the filter",
+		section:    sectionList,
 		listOnly:   true,
 		tunnelRows: true,
 	},
 	{
 		keys:       both(on("[", selectTab(-1)).as("tab"), on("]", selectTab(1)).as("tab")),
 		help:       "previous / next tab",
+		section:    sectionTabs,
 		tunnelRows: true,
 	},
 	{
 		keys:       both(on("{", cycleActive(-1)).as("connection"), on("}", cycleActive(1)).as("connection")),
 		help:       "previous / next open connection in the Space",
+		section:    sectionTabs,
 		tunnelRows: true,
 	},
 	{
@@ -119,6 +155,7 @@ var bindings = []binding{
 			on("S", spaceNote),
 		}, digitKeys()...)...),
 		help:       "Space picker / Space names / switch to Space 1-9",
+		section:    sectionSpaces,
 		tunnelRows: true,
 	},
 	{
@@ -128,17 +165,20 @@ var bindings = []binding{
 			on("I", func(m *Model, _ tea.KeyPressMsg) tea.Cmd { return m.openKeyPicker() }).as("keys"),
 		),
 		help:       "History picker / key picker (Selected identity)",
+		section:    sectionWorkspace,
 		tunnelRows: true,
 	},
 	{
 		keys: each(inPrefix, on("n", followCursor(newTab(LaunchShell))).as("new"),
 			on(",", func(m *Model, _ tea.KeyPressMsg) tea.Cmd { return m.renameTab() }).as("rename")),
-		help: "new tab for the active connection / rename tab",
+		help:    "new tab for the active connection / rename tab",
+		section: sectionTabs,
 	},
 	{
 		// Each sshctl Action on a Connection runs in its own labelled tab.
 		keys:     each(inPrefix, on("i", followCursor(bootstrapTab)), on("p", followCursor(provisionTab))),
 		help:     "bootstrap / provision in its own tab",
+		section:  sectionEdit,
 		features: []string{catalog.FeatureBootstrap, catalog.FeatureProvision},
 	},
 	{
@@ -146,21 +186,25 @@ var bindings = []binding{
 		keys: each(inPrefix,
 			on("g", followCursor(func(m *Model, _ tea.KeyPressMsg) tea.Cmd { return m.openGroup() })),
 			on("m", followCursor(func(m *Model, _ tea.KeyPressMsg) tea.Cmd { return m.startMove() }))),
-		help: "open the group as tabs / move to a group (or drag)",
+		help:    "open the group as tabs / move to a group (or drag)",
+		section: sectionEdit,
 	},
 	{
 		keys:       both(on("t", tunnelKey).as("tunnels")),
 		help:       "start / stop the connection's tunnels",
+		section:    sectionEdit,
 		tunnelRows: true,
 	},
 	{
 		keys: both(crud...),
 		// Color shares the line so the help screen fits 80x24.
-		help: "add / edit / delete connection or group / group color",
+		help:    "add / edit / delete connection or group / group color",
+		section: sectionEdit,
 	},
 	{
 		keys:     both(on("N", networkKey).as("network")),
 		help:     "set the group's or Space's network",
+		section:  sectionEdit,
 		features: []string{catalog.FeatureNetwork},
 	},
 	{
@@ -172,7 +216,8 @@ var bindings = []binding{
 			on("x", closeTab).as("close")), each(inTunnels,
 			on("r", tunnelRowKey((*Model).startTunnel)).as("restart"),
 			on("x", tunnelRowKey((*Model).stopTunnel)).as("stop"))),
-		help: "close tab (ended tab, tunnel row: r reconnect, x close)",
+		help:    "close tab (ended tab, tunnel row: r reconnect, x close)",
+		section: sectionTabs,
 	},
 	{
 		keys: named(keysIn(inPrefix, func(m *Model, _ tea.KeyPressMsg) tea.Cmd {
@@ -186,7 +231,8 @@ var bindings = []binding{
 			}
 			return nil
 		}, "tab"), "list"),
-		help: "move focus between list and terminal",
+		help:    "move focus between list and terminal",
+		section: sectionTabs,
 	},
 	{
 		keys: named(keysIn(inPrefix, func(m *Model, _ tea.KeyPressMsg) tea.Cmd {
@@ -196,13 +242,15 @@ var bindings = []binding{
 			}
 			return nil
 		}, "s"), "scroll"),
-		help: "scroll back (also the mouse wheel); typing returns",
+		help:    "scroll back (also the mouse wheel); typing returns",
+		section: sectionTabs,
 	},
 	{
 		// Folded into one line so the help screen fits 80x24.
 		keys: merge(keysIn(inPrefix, func(m *Model, _ tea.KeyPressMsg) tea.Cmd { m.hideList = !m.hideList; return nil }, "b"),
 			keysIn(inPrefix, func(m *Model, _ tea.KeyPressMsg) tea.Cmd { return m.reload("", "connection list refreshed") }, "R")),
-		help: "hide or show the list / refresh from ssh_config",
+		help:    "hide or show the list / refresh from ssh_config",
+		section: sectionWorkspace,
 	},
 	{
 		// Folded into one line so the help screen fits 80x24.
@@ -212,12 +260,14 @@ var bindings = []binding{
 			}
 			return nil
 		}, prefixSelf), each(inPrefix, on("?", func(m *Model, _ tea.KeyPressMsg) tea.Cmd { m.openModal(&helpScreen{}); return nil }).as("help"))),
-		help: "send the prefix key to the session / show this help",
+		help:    "send the prefix key to the session / show this help",
+		section: sectionWorkspace,
 	},
 	{
 		// Bare Ctrl+C in the pane is the Session's.
 		keys:       both(on("q", quit).as("quit"), on("ctrl+c", quit)),
 		help:       "quit",
+		section:    sectionWorkspace,
 		tunnelRows: true,
 	},
 }

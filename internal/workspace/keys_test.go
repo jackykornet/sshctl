@@ -22,8 +22,8 @@ func helpScreenLines(m *Model) []string { return strings.Split(ansi.Strip(m.rend
 const helpMore = "more below"
 
 // TestHelpListsEveryBinding checks that every declared binding has a line on
-// the help screen showing its keys and what it does: all on one screen at a
-// common 80x24 terminal, and reachable by scrolling on a short one.
+// the help screen showing its keys and what it does, reached by scrolling
+// where the screen is too short for them all.
 func TestHelpListsEveryBinding(t *testing.T) {
 	for _, h := range []int{24, 8} {
 		m := newTestModel(t, 80, h)
@@ -49,6 +49,51 @@ func TestHelpListsEveryBinding(t *testing.T) {
 				t.Errorf("height %d: help has no line with %q and %q", h, label, b.help)
 			}
 		}
+	}
+}
+
+// TestHelpGroupsBindingsBySection checks that every binding has a section
+// and that the help screen lists it under that section's heading.
+func TestHelpGroupsBindingsBySection(t *testing.T) {
+	m := newTestModel(t, 80, 24)
+	_, body := m.helpLines()
+	lines := make([]string, len(body))
+	for i, l := range body {
+		lines[i] = ansi.Strip(l)
+	}
+	heading := map[string]section{}
+	for _, sec := range sections {
+		heading[" "+sec.title] = sec.section
+	}
+	under := map[string]section{}
+	var current section
+	for _, l := range lines {
+		if sec, ok := heading[l]; ok {
+			current = sec
+			continue
+		}
+		under[l] = current
+	}
+	for _, b := range bindings {
+		if b.section == sectionNone {
+			t.Errorf("%q has no section", b.help)
+			continue
+		}
+		found := false
+		for l, sec := range under {
+			if strings.HasSuffix(l, m.helpText(b)) {
+				found = true
+				if sec != b.section {
+					t.Errorf("%q is listed under section %d, want %d", b.help, sec, b.section)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("%q has no line on the help screen", b.help)
+		}
+	}
+	if len(lines) != len(bindings)+len(sections) {
+		t.Errorf("help has %d lines, want a heading per section and a line per binding (%d)", len(lines), len(bindings)+len(sections))
 	}
 }
 
