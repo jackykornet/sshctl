@@ -930,11 +930,10 @@ func endSession(m *Model, sess *Session, code int) {
 	m.Update(sessionEndedMsg{sess: sess, r: m.sessions.runner(sess), code: code})
 }
 
-// newRecordingModel returns an 80x12 Workspace over entriesCatalog's
-// entries whose fake
-// Launch seam (launches) records each Launch and runs the test binary with
-// no tests, a process that exits at once on every platform. It fails for the
-// aliases in fail.
+// newRecordingModel returns an 80x12 Workspace over entriesCatalog(entries)
+// whose fake Launch seam (launches) records each Launch and runs the test
+// binary with no tests, a process that exits at once on every platform. It
+// fails for the aliases in fail.
 func newRecordingModel(t *testing.T, entries []Entry, fail ...string) (*Model, *catalogRecorder) {
 	t.Helper()
 	return newRecordingTestModel(t, entriesCatalog(t, entries, config.Config{}), fail...)
