@@ -181,7 +181,12 @@ func (p *Plan) Wait(ctx context.Context) []Result {
 	down := make([]error, len(p.Networks))
 	var wg sync.WaitGroup
 	for i, n := range p.Networks {
-		wg.Go(func() { down[i] = network.Check(ctx, p.probe, "", n) })
+		wg.Go(func() {
+			// Bounded here, not only in network.Probe, so any Prober is.
+			ctx, cancel := context.WithTimeout(ctx, network.Timeout)
+			defer cancel()
+			down[i] = network.Check(ctx, p.probe, "", n)
+		})
 	}
 	wg.Wait()
 	out := slices.Clone(p.results)

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/sshctl/sshctl/internal/catalog/catalogtest"
 	"github.com/sshctl/sshctl/internal/config"
@@ -258,5 +259,32 @@ func TestAPlanHasNoNetworksWhileTheFeatureIsOff(t *testing.T) {
 	}
 	if len(p.addrs()) != 0 {
 		t.Errorf("probed %q", p.addrs())
+	}
+}
+
+// TestWaitBoundsEachProbeByTheNetworkTimeout: a Prober of its own, which
+// may not bound itself as network.Probe does, is still given at most
+// network.Timeout.
+func TestWaitBoundsEachProbeByTheNetworkTimeout(t *testing.T) {
+	tr := catalogtest.NewTree(t, "Host web\n", config.Config{
+		Spaces:       []config.Space{{Name: "Default", Default: true, Network: "office"}},
+		Networks:     []network.Network{{Name: "office", Probe: "dc01:389"}},
+		Experimental: config.Experimental{Network: true},
+	})
+	var left time.Duration
+	var bounded bool
+	probe := func(ctx context.Context, _ string) error {
+		var deadline time.Time
+		deadline, bounded = ctx.Deadline()
+		left = time.Until(deadline)
+		return nil
+	}
+	plan, err := launch.New(tr.Catalog, probe).Plan([]string{"web"}, launch.Login)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.Wait(context.Background())
+	if !bounded || left > network.Timeout {
+		t.Errorf("probe deadline set %v, %v left, want at most %v", bounded, left, network.Timeout)
 	}
 }
