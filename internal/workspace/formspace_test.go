@@ -186,7 +186,7 @@ func TestSavingIntoAnotherSpaceShowsThatSpace(t *testing.T) {
 	if got := m.st.Space(); got != "" {
 		t.Fatalf("after Ctrl+O into the default Space, active Space = %q", got)
 	}
-	if c := m.st.Active(); c == nil || c.Alias != "new" || c.CurrentSession().Action != ActionBootstrap {
+	if c := m.st.Active(); c == nil || c.Alias != "new" || c.CurrentSession().Launch != ActionBootstrap {
 		t.Errorf("Active connection %v, want new with its Bootstrap tab", c)
 	}
 	m.st.SetSpace("acme")

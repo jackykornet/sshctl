@@ -382,7 +382,7 @@ func (m *Model) saveForm(f *connForm, bootstrap bool) tea.Cmd {
 		m.st.SetCursor(s.Alias)
 	}
 	if bootstrap {
-		return tea.Batch(cmd, m.open(s.Alias, Launch{Action: ActionBootstrap}))
+		return tea.Batch(cmd, m.open(s.Alias, ActionBootstrap))
 	}
 	return cmd
 }

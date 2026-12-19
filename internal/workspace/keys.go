@@ -409,7 +409,7 @@ func collapse(collapsed bool) action {
 
 // newTab opens a Session for the Active connection, or the one under the
 // cursor, running kind.
-func newTab(kind LaunchKind) action {
+func newTab(l Launch) action {
 	return func(m *Model, _ tea.KeyPressMsg) tea.Cmd {
 		target := m.st.Active()
 		if target == nil {
@@ -418,19 +418,19 @@ func newTab(kind LaunchKind) action {
 		if target == nil {
 			return nil
 		}
-		return m.open(target.Alias, Launch{Kind: kind})
+		return m.open(target.Alias, l)
 	}
 }
 
 // actionTab runs a in a new tab of the Active connection, or of the one
 // under the cursor while the list has focus.
-func actionTab(a Action) action {
+func actionTab(a Launch) action {
 	return func(m *Model, _ tea.KeyPressMsg) tea.Cmd {
 		target := m.moveTarget()
 		if target == nil {
-			return m.setStatus(fmt.Sprintf("no connection to %s", a), false)
+			return m.setStatus(fmt.Sprintf("no connection to %s", a.Action()), false)
 		}
-		return m.open(target.Alias, Launch{Action: a})
+		return m.open(target.Alias, a)
 	}
 }
 
@@ -475,14 +475,14 @@ func (m *Model) helpText(b binding) string {
 func provisionTab(m *Model, _ tea.KeyPressMsg) tea.Cmd {
 	target := m.moveTarget()
 	if target == nil {
-		return m.setStatus(fmt.Sprintf("no connection to %s", ActionProvision), false)
+		return m.setStatus(fmt.Sprintf("no connection to %s", ActionProvision.Action()), false)
 	}
 	alias := target.Alias
 	if _, err := m.opts.Catalog.ProvisionRepo(alias); err != nil && !errors.Is(err, catalog.ErrNoDotfiles) {
 		return m.setStatus(alias+": "+err.Error(), true)
 	}
 	m.ask(fmt.Sprintf("Provision %s with your dotfiles?", alias), func(m *Model) tea.Cmd {
-		return m.open(alias, Launch{Action: ActionProvision})
+		return m.open(alias, ActionProvision)
 	})
 	return nil
 }

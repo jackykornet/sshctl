@@ -10,7 +10,7 @@ import (
 	"github.com/sshctl/sshctl/internal/config"
 )
 
-var provisionLaunch = Launch{Action: ActionProvision}
+var provisionLaunch = ActionProvision
 
 func TestPrefixPProvisionsCursorConnectionAfterConfirming(t *testing.T) {
 	m, r := newRecordingModel(t, []Entry{{Alias: "alpha"}, {Alias: "beta"}})
@@ -28,7 +28,7 @@ func TestPrefixPProvisionsCursorConnectionAfterConfirming(t *testing.T) {
 		t.Fatalf("Command calls = %v, want [%v]", r.calls, want)
 	}
 	c := m.st.Active()
-	if c == nil || c.Alias != "beta" || len(c.Sessions) != 1 || c.Sessions[0].Action != ActionProvision {
+	if c == nil || c.Alias != "beta" || len(c.Sessions) != 1 || c.Sessions[0].Launch != ActionProvision {
 		t.Fatalf("active = %+v, want beta with one Provision tab", c)
 	}
 }
@@ -80,7 +80,7 @@ func TestProvisionTabAsksForRepoAndShowsExitCode(t *testing.T) {
 	press(m, keyPrefix, text("p")[0])
 	press(m, text("y")...)
 	sess := m.st.Active().CurrentSession()
-	if sess.Action != ActionProvision {
+	if sess.Launch != ActionProvision {
 		t.Fatalf("session = %+v, want a Provision tab", sess)
 	}
 	pump(t, m, func() bool { return strings.Contains(screen(m), "dotfiles repo for alpha:") })

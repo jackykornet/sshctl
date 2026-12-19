@@ -336,12 +336,12 @@ func (f *launches) Plan(aliases []string, l Launch) (LaunchPlan, error) {
 		rs[i].Alias = alias
 		j := slices.IndexFunc(entries, func(e Entry) bool { return e.Alias == alias })
 		switch {
-		case j < 0 && (l.Action != "" || l.Kind == LaunchTunnel):
+		case j < 0 && l.Kind() != launch.Login:
 			rs[i].Err = &launch.Refusal{Alias: alias, Err: launch.ErrNotAConnection}
 		case j < 0:
 		case entries[j].Orphaned:
 			rs[i].Err = &launch.Refusal{Alias: alias, Err: launch.ErrOrphaned}
-		case l.Action == "" && l.Kind == LaunchTunnel && len(entries[j].Tunnels) == 0:
+		case l.Kind() == launch.Tunnels && len(entries[j].Tunnels) == 0:
 			rs[i].Err = &launch.Refusal{Alias: alias, Err: launch.ErrNoTunnels}
 		default:
 			if n, ok := f.networks[alias]; ok {

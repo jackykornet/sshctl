@@ -213,7 +213,7 @@ func TestNetworkCommands(t *testing.T) {
 // the Networks the CLI would, once each, and none while the feature is off.
 func TestTheWorkspaceChecksTheSameNetwork(t *testing.T) {
 	a, _, _, probed := networkTree(t, "10.9.0.1:22")
-	p, err := a.workspaceOptions().Launch.Plan([]string{"web", "db"}, workspace.Launch{})
+	p, err := a.workspaceOptions().Launch.Plan([]string{"web", "db"}, workspace.LaunchShell)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +233,7 @@ func TestTheWorkspaceChecksTheSameNetwork(t *testing.T) {
 	if err := a.catalog().SetFeature(config.FeatureNetwork, false); err != nil {
 		t.Fatal(err)
 	}
-	if p, err := a.workspaceOptions().Launch.Plan([]string{"web"}, workspace.Launch{}); err != nil || len(p.Networks) != 0 {
+	if p, err := a.workspaceOptions().Launch.Plan([]string{"web"}, workspace.LaunchShell); err != nil || len(p.Networks) != 0 {
 		t.Errorf("Plan(web) with the feature off = %v, %v, want no Network", p.Networks, err)
 	}
 }

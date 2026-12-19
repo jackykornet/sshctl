@@ -298,11 +298,11 @@ func TestNKeepsAMissingNetwork(t *testing.T) {
 // while a plain tab's probe runs is not lost.
 func TestADifferentRequestWhileProbingGetsItsOwnProbe(t *testing.T) {
 	m, r, probes := newNetworkModel(t, true)
-	plain := m.open("web", Launch{})
-	action := m.open("web", Launch{Action: ActionBootstrap})
+	plain := m.open("web", LaunchShell)
+	action := m.open("web", ActionBootstrap)
 	awaitNetwork(t, m, plain)
 	awaitNetwork(t, m, action)
-	if len(r.calls) != 2 || r.calls[1].launch.Action != ActionBootstrap || *probes != 2 {
+	if len(r.calls) != 2 || r.calls[1].launch != ActionBootstrap || *probes != 2 {
 		t.Errorf("calls %+v after %d probes, want a plain tab and a Bootstrap tab", r.calls, *probes)
 	}
 }

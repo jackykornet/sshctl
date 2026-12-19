@@ -224,9 +224,9 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 		return m.ev.listen()
 	case sessionEndedMsg:
 		m.takeActivity() // its last output may not have been redrawn yet
-		if m.sessions.ended(msg) && msg.sess.Action != "" && msg.code == 0 {
+		if m.sessions.ended(msg) && msg.sess.Action() != "" && msg.code == 0 {
 			// An Action may have rewritten the Connection's Host block.
-			return tea.Batch(m.reload("", string(msg.sess.Action)+" finished; connection list refreshed"), m.ev.listen())
+			return tea.Batch(m.reload("", msg.sess.Action()+" finished; connection list refreshed"), m.ev.listen())
 		}
 		return m.ev.listen()
 	case tunnelExitedMsg:
@@ -460,7 +460,7 @@ func (m *Model) openOrSwitch(c *Connection) tea.Cmd {
 		m.focus = focusPane
 		return saved
 	}
-	return tea.Batch(saved, m.open(c.Alias, Launch{}))
+	return tea.Batch(saved, m.open(c.Alias, LaunchShell))
 }
 
 // showSpaceOf makes c's Space the active Space when the filter or the
@@ -548,7 +548,7 @@ func (m *Model) openGroup() tea.Cmd {
 	for i, c := range members {
 		aliases[i] = c.Alias
 	}
-	return m.plan(key, aliases, Launch{}, func(m *Model, rs []LaunchResult) tea.Cmd {
+	return m.plan(key, aliases, LaunchShell, func(m *Model, rs []LaunchResult) tea.Cmd {
 		for _, r := range rs {
 			var down *network.DownError
 			if errors.As(r.Err, &down) {
@@ -583,7 +583,7 @@ func (m *Model) openMembers(group string, members []*Connection, rs []LaunchResu
 		if err != nil {
 			err = &startError{member.Alias, err}
 		} else {
-			err = m.openSession(member.Alias, Launch{}, rs[i].Argv)
+			err = m.openSession(member.Alias, LaunchShell, rs[i].Argv)
 		}
 		var se *startError
 		switch {
