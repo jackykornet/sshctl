@@ -11,6 +11,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/sshctl/sshctl/internal/catalog"
+	"github.com/sshctl/sshctl/internal/catalog/catalogtest"
 	"github.com/sshctl/sshctl/internal/config"
 )
 
@@ -495,20 +496,181 @@ func (f *fakeCatalog) ProvisionRepo(alias string) (string, error) {
 	return "https://example.com/dotfiles.git", nil
 }
 
-// recorder records what a Workspace asks of its Options.Command seam, and
-// through its fakeCatalog which Connections were recorded as opened.
-type recorder struct {
+// testCatalog is the real Connection catalog over a catalogtest tree, so
+// Workspace tests run against the catalog's own rules rather than a copy of
+// them. It adds only what tests inject or record: Snapshot fails with
+// loadErr while it is set and counts loads; the next Space operation (add,
+// add at, rename, delete, move) fails with spaceErr and the next Group
+// operation (add, rename, delete) with groupErr, each changing nothing;
+// RecordOpen records the alias in opened. Tests declare their Connections
+// as Host blocks and their Spaces, Groups, colors and Networks as a stored
+// config.Config.
+type testCatalog struct {
+	*catalog.Catalog
+	tree *catalogtest.Tree
+
+	loadErr  error
+	loads    int
+	spaceErr error
+	groupErr error
+	opened   []string
+}
+
+// newTestCatalog returns a testCatalog over an ssh_config holding hosts and
+// a sshctl config holding cfg.
+func newTestCatalog(t testing.TB, hosts string, cfg config.Config) *testCatalog {
+	t.Helper()
+	tr := catalogtest.NewTree(t, hosts, cfg)
+	return &testCatalog{Catalog: tr.Catalog, tree: tr}
+}
+
+// hostBlocks is ssh_config text with a bare Host block per alias.
+func hostBlocks(aliases ...string) string {
+	var out string
+	for _, a := range aliases {
+		out += "Host " + a + "\n"
+	}
+	return out
+}
+
+// allFeatures turns every Experimental feature on.
+var allFeatures = config.Experimental{Bootstrap: true, Provision: true, Network: true}
+
+// config returns the sshctl config as it is stored now.
+func (c *testCatalog) config(t testing.TB) *config.Config {
+	t.Helper()
+	return c.tree.Config(t)
+}
+
+// edit changes the stored sshctl config, as another terminal would.
+func (c *testCatalog) edit(t testing.TB, change func(*config.Config)) {
+	t.Helper()
+	cfg := c.config(t)
+	change(cfg)
+	c.tree.Seed(t, cfg)
+}
+
+func (c *testCatalog) Snapshot() (Snapshot, error) {
+	c.loads++
+	if c.loadErr != nil {
+		return Snapshot{}, c.loadErr
+	}
+	return c.Catalog.Snapshot()
+}
+
+func (c *testCatalog) RecordOpen(alias string) error {
+	c.opened = append(c.opened, alias)
+	return c.Catalog.RecordOpen(alias)
+}
+
+// spaceFails returns spaceErr, once.
+func (c *testCatalog) spaceFails() error {
+	err := c.spaceErr
+	c.spaceErr = nil
+	return err
+}
+
+// groupFails returns groupErr, once.
+func (c *testCatalog) groupFails() error {
+	err := c.groupErr
+	c.groupErr = nil
+	return err
+}
+
+func (c *testCatalog) AddSpace(name string) error {
+	if err := c.spaceFails(); err != nil {
+		return err
+	}
+	return c.Catalog.AddSpace(name)
+}
+
+func (c *testCatalog) AddSpaceAt(name string, n int) error {
+	if err := c.spaceFails(); err != nil {
+		return err
+	}
+	return c.Catalog.AddSpaceAt(name, n)
+}
+
+func (c *testCatalog) RenameSpace(old, name string) error {
+	if err := c.spaceFails(); err != nil {
+		return err
+	}
+	return c.Catalog.RenameSpace(old, name)
+}
+
+func (c *testCatalog) DeleteSpace(name string) error {
+	if err := c.spaceFails(); err != nil {
+		return err
+	}
+	return c.Catalog.DeleteSpace(name)
+}
+
+func (c *testCatalog) MoveSpace(name string, n int) error {
+	if err := c.spaceFails(); err != nil {
+		return err
+	}
+	return c.Catalog.MoveSpace(name, n)
+}
+
+func (c *testCatalog) AddGroup(space, name string) error {
+	if err := c.groupFails(); err != nil {
+		return err
+	}
+	return c.Catalog.AddGroup(space, name)
+}
+
+func (c *testCatalog) RenameGroup(space, old, name string) error {
+	if err := c.groupFails(); err != nil {
+		return err
+	}
+	return c.Catalog.RenameGroup(space, old, name)
+}
+
+func (c *testCatalog) DeleteGroup(space, name string) error {
+	if err := c.groupFails(); err != nil {
+		return err
+	}
+	return c.Catalog.DeleteGroup(space, name)
+}
+
+// commands records every call a Workspace makes to its Options.Command seam.
+type commands struct {
 	calls []commandCall
-	*fakeCatalog
 }
 
 // started returns the aliases passed to Command, in call order.
-func (r *recorder) started() []string {
+func (r *commands) started() []string {
 	var out []string
 	for _, c := range r.calls {
 		out = append(out, c.alias)
 	}
 	return out
+}
+
+// command records each call and runs the test binary with no tests, a
+// process that exits at once on every platform. It fails for the aliases in
+// fail.
+func (r *commands) command(fail []string) func(alias string, l Launch) ([]string, error) {
+	return func(alias string, l Launch) ([]string, error) {
+		r.calls = append(r.calls, commandCall{alias, l})
+		if slices.Contains(fail, alias) {
+			return nil, errors.New("no route to host")
+		}
+		return []string{os.Args[0], "-test.run=^$"}, nil
+	}
+}
+
+// recorder records what a Workspace asks of its Options.Command seam, and
+// through its fakeCatalog which Connections were recorded as opened.
+type recorder struct {
+	commands
+	*fakeCatalog
+}
+
+// catalogRecorder is a recorder over a testCatalog.
+type catalogRecorder struct {
+	commands
+	*testCatalog
 }
 
 // endSession delivers the message sess's runner sends when its process exits
@@ -529,22 +691,24 @@ func newRecordingModel(t *testing.T, entries []Entry, fail ...string) (*Model, *
 func newRecordingCatalogModel(t *testing.T, f *fakeCatalog, fail ...string) (*Model, *recorder) {
 	t.Helper()
 	r := &recorder{fakeCatalog: f}
-	m, err := New(Options{
-		Catalog: r.fakeCatalog,
-		Command: func(alias string, l Launch) ([]string, error) {
-			r.calls = append(r.calls, commandCall{alias, l})
-			for _, f := range fail {
-				if f == alias {
-					return nil, errors.New("no route to host")
-				}
-			}
-			return []string{os.Args[0], "-test.run=^$"}, nil
-		},
-	})
+	return newCommandModel(t, r.fakeCatalog, r.command(fail)), r
+}
+
+// newRecordingTestModel is newRecordingModel over the testCatalog c.
+func newRecordingTestModel(t *testing.T, c *testCatalog, fail ...string) (*Model, *catalogRecorder) {
+	t.Helper()
+	r := &catalogRecorder{testCatalog: c}
+	return newCommandModel(t, c, r.command(fail)), r
+}
+
+// newCommandModel returns an 80x12 Workspace over c whose Command is command.
+func newCommandModel(t *testing.T, c Catalog, command func(string, Launch) ([]string, error)) *Model {
+	t.Helper()
+	m, err := New(Options{Catalog: c, Command: command})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(m.closeAll)
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 12})
-	return m, r
+	return m
 }
