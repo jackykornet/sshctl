@@ -364,3 +364,21 @@ func TestEditKeepsTunnelsAndRemoveDeletesThem(t *testing.T) {
 		}
 	}
 }
+
+// sshctl edit refuses an unknown Space, and a Group number no Group has,
+// with the catalog's message, which the Workspace's form shows as is
+// (ADR-0008).
+func TestEditRefusesAnUnknownSpaceOrGroupNumberWithTheCatalogsMessage(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"edit", "web01", "--space", "nope"}, `no Space "nope"; the Spaces are 1 default, 2 work`},
+		{[]string{"edit", "web01", "--group", "5"}, "no group number 5 in Space default; its groups are 1 prod, 2 staging"},
+	} {
+		a := connTree(t, "")
+		if err := a.execute(tc.args); err == nil || err.Error() != tc.want {
+			t.Errorf("sshctl %s: err = %v, want %s", strings.Join(tc.args, " "), err, tc.want)
+		}
+	}
+}

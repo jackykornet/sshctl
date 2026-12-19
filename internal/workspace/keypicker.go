@@ -36,14 +36,15 @@ func (m *Model) openKeyPicker() tea.Cmd {
 		}
 	}
 	// A Selected identity without a public key in the list still shows.
-	for _, k := range []string{m.identities.Identity, m.identities.SpaceIdentities[m.st.Space()]} {
+	snap := m.st.Snapshot()
+	for _, k := range []string{snap.Identity, snap.SpaceIdentities[m.st.Space()]} {
 		if k != "" && !slices.Contains(p.rows, k) {
 			p.rows = append(p.rows, k)
 		}
 	}
 	slices.Sort(p.rows)
 	p.rows = append([]string{""}, p.rows...)
-	p.cursor = max(0, slices.Index(p.rows, m.identities.SpaceIdentity(m.st.Space())))
+	p.cursor = max(0, slices.Index(p.rows, snap.SpaceIdentity(m.st.Space())))
 	m.openModal(p)
 	return nil
 }
@@ -98,7 +99,7 @@ func (m *Model) selectKey(set func() error, what string) tea.Cmd {
 	if cmd := m.reload("", ""); m.statusErr {
 		return cmd
 	}
-	k := keyLabel(m.identities.SpaceIdentity(m.st.Space()))
+	k := keyLabel(m.st.Snapshot().SpaceIdentity(m.st.Space()))
 	return m.setStatus("new tabs in space "+m.st.ActiveSpaceName()+" use "+k+"; open tabs keep their key", false)
 }
 
@@ -135,8 +136,9 @@ func (p *keyPicker) renderPane(m *Model, w, h int) []string {
 		fit(" "+boldStyle.Render("Keys for space "+m.st.ActiveSpaceName()), w),
 		fit(" "+dimStyle.Render("New tabs only: open tabs keep their key."), w),
 	}
-	inUse := m.identities.SpaceIdentity(space)
-	own, hasOwn := m.identities.SpaceIdentities[space]
+	snap := m.st.Snapshot()
+	inUse := snap.SpaceIdentity(space)
+	own, hasOwn := snap.SpaceIdentities[space]
 	home, _ := os.UserHomeDir()
 	for i, k := range p.rows {
 		pointer := "  "
@@ -158,7 +160,7 @@ func (p *keyPicker) renderPane(m *Model, w, h int) []string {
 		if hasOwn && own == k {
 			tags = append(tags, "space "+m.st.ActiveSpaceName())
 		}
-		if m.identities.Identity == k {
+		if snap.Identity == k {
 			tags = append(tags, "global")
 		}
 		row := pointer + " " + mark + " " + label

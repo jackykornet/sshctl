@@ -95,7 +95,7 @@ func (p *spacePicker) keys() []boundKey {
 		return nil
 	}
 	setNetwork := func(m *Model, _ tea.KeyPressMsg) tea.Cmd {
-		if err := m.features.Check(catalog.FeatureNetwork); err != nil {
+		if err := m.st.Snapshot().Experimental.Check(catalog.FeatureNetwork); err != nil {
 			p.say(err.Error(), true)
 			return nil
 		}

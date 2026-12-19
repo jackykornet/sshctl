@@ -685,6 +685,22 @@ func TestSnapshotFindsAnEntryAndAGroup(t *testing.T) {
 	}
 }
 
+func TestSnapshotFindsAGroupOfASpace(t *testing.T) {
+	snap := Snapshot{Groups: []Group{
+		{Name: "web", Color: "red"},
+		{Name: "web", Space: "acme", Color: "blue", Network: "corp"},
+	}}
+	if g, ok := snap.Group("acme", "web"); !ok || g.Color != "blue" || g.Network != "corp" {
+		t.Errorf("Group(acme, web) = %+v, %v; want acme's web", g, ok)
+	}
+	if g, ok := snap.Group("", "web"); !ok || g.Color != "red" {
+		t.Errorf("Group(default, web) = %+v, %v; want the default Space's web", g, ok)
+	}
+	if g, ok := snap.Group("globex", "web"); ok {
+		t.Errorf("Group(globex, web) = %+v, want none", g)
+	}
+}
+
 func TestSetFeatureTurnsAnExperimentalFeatureOnAndOff(t *testing.T) {
 	tr := catalogtest.NewTree(t, "Host web\n", config.Config{})
 	if err := tr.Catalog.CheckFeature(FeatureBootstrap); !errors.Is(err, config.ErrFeatureOff) {

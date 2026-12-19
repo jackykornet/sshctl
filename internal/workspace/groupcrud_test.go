@@ -194,7 +194,7 @@ func TestTheMovePromptRefusesANumberWithNoGroup(t *testing.T) {
 	if m.st.Get("alpha").Group != "web" || len(f.moves) != 0 || len(f.groupOps) != 0 {
 		t.Fatalf("alpha in %q, saved %v, group calls %v", m.st.Get("alpha").Group, f.moves, f.groupOps)
 	}
-	if !m.statusErr || m.status != "no group number 3" {
+	if want := "no group number 3 in Space default; its groups are 1 web, 2 batch"; !m.statusErr || m.status != want {
 		t.Fatalf("status = %q (err %v)", m.status, m.statusErr)
 	}
 }
@@ -267,7 +267,9 @@ func TestTheFormRefusesANumberWithNoGroup(t *testing.T) {
 	press(m, keyClear)
 	press(m, text("7")...)
 	press(m, keyCtrlS)
-	if m.form() == nil || m.form().err != "no group number 7" || len(f.saves) != 0 {
+	// The catalog's message, as sshctl edit gives it (ADR-0008).
+	want := "no group number 7 in Space default; its groups are 1 web, 2 batch"
+	if m.form() == nil || m.form().err != want || len(f.saves) != 0 {
 		t.Fatalf("form = %+v saves = %v", m.form(), f.saves)
 	}
 }

@@ -456,7 +456,7 @@ func (m *Model) helpText(b binding) string {
 	var off []string
 	features := b.features()
 	for _, f := range features {
-		if !m.features.On(f) {
+		if !m.st.Snapshot().Experimental.On(f) {
 			off = append(off, f)
 		}
 	}
@@ -540,7 +540,7 @@ func (m *Model) runBinding(ctx keyContext, msg tea.KeyPressMsg) (tea.Cmd, bool) 
 // while one of its Experimental features is off.
 func (m *Model) runKey(bk boundKey, msg tea.KeyPressMsg) tea.Cmd {
 	for _, f := range bk.features {
-		if err := m.features.Check(f); err != nil {
+		if err := m.st.Snapshot().Experimental.Check(f); err != nil {
 			return m.setStatus(err.Error(), true)
 		}
 	}
