@@ -58,6 +58,39 @@ if ! vhs --version 2>/dev/null | grep -q "v$vhs_version"; then
 	rm -rf "$tmp"
 fi
 
+# The checks AGENTS.md says to run before committing, at the versions CI
+# pins in .github/workflows/ci.yml (the one place to bump them).
+ci="$(dirname "$0")/../.github/workflows/ci.yml"
+pin() { sed -n "s/^ *$1: *//p" "$ci" | head -n 1; }
+case "$(uname -m)" in
+x86_64) lint_arch=x64 go_arch=amd64 sc_arch=x86_64 ;;
+aarch64 | arm64) lint_arch=arm64 go_arch=arm64 sc_arch=aarch64 ;;
+esac
+gitleaks_version=$(pin GITLEAKS_VERSION)
+if ! gitleaks version 2>/dev/null | grep -q "$gitleaks_version"; then
+	tmp="$(mktemp -d)"
+	curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v$gitleaks_version/gitleaks_${gitleaks_version}_linux_$lint_arch.tar.gz" |
+		tar -xz -C "$tmp" gitleaks
+	sudo install -m 755 "$tmp/gitleaks" /usr/local/bin/gitleaks
+	rm -rf "$tmp"
+fi
+actionlint_version=$(pin ACTIONLINT_VERSION)
+if ! actionlint -version 2>/dev/null | grep -q "$actionlint_version"; then
+	tmp="$(mktemp -d)"
+	curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v$actionlint_version/actionlint_${actionlint_version}_linux_$go_arch.tar.gz" |
+		tar -xz -C "$tmp" actionlint
+	sudo install -m 755 "$tmp/actionlint" /usr/local/bin/actionlint
+	rm -rf "$tmp"
+fi
+shellcheck_version=$(pin SHELLCHECK_VERSION)
+if ! shellcheck --version 2>/dev/null | grep -q "$shellcheck_version"; then
+	tmp="$(mktemp -d)"
+	curl -fsSL "https://github.com/koalaman/shellcheck/releases/download/v$shellcheck_version/shellcheck-v$shellcheck_version.linux.$sc_arch.tar.xz" |
+		tar -xJ -C "$tmp"
+	sudo install -m 755 "$tmp/shellcheck-v$shellcheck_version/shellcheck" /usr/local/bin/shellcheck
+	rm -rf "$tmp"
+fi
+
 npm install --global @openai/codex@latest @anthropic-ai/claude-code@latest
 
 codex plugin marketplace add mattpocock/skills || true
