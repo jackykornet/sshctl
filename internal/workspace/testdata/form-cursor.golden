@@ -1,4 +1,4 @@
- ▾ prod                     │                                                   
+ ▾ 1 prod                   │                                                   
 ›  ○ web                    │  Edit web                                         
  ▾ ungrouped                │                                                   
    ○ mine hand written      │    Alias          web                             
@@ -8,9 +8,9 @@
                             │    Identity file  OpenSSH default                 
                             │    Description                                    
                             │    Group          prod                            
+                            │                   0 none · 1 prod                 
                             │    Tunnels        panel=8083, cockpit=9090        
                             │                                                   
                             │  ^S save · Tab/Shift+Tab move · Esc cancel        
-                            │                                                   
 ────────────────────────────┴───────────────────────────────────────────────────
  no active connection · key: OpenSSH default                                    

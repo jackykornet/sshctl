@@ -145,10 +145,7 @@ func TestFilterEditsAtTheCursor(t *testing.T) {
 }
 
 func TestFormDrawsTheCursorInsideTheValue(t *testing.T) {
-	// Still on fakeCatalog: form-cursor.golden shows web's Group prod with
-	// no stored record (unnumbered, no Group picker line), which the real
-	// catalog cannot produce, and the golden must not change here.
-	m := newStoreModel(t, &fakeCatalog{entries: storeEntries()})
+	m := newStoreModel(t, entriesCatalog(t, storeEntries(), config.Config{}))
 	m.st.SetCursor("web")
 	press(m, text("e")...)
 	press(m, keyDown, keyLeft, keyLeft)
