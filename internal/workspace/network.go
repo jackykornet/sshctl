@@ -66,7 +66,7 @@ type networkCheckedMsg struct {
 func (m *Model) whenReachable(key checkKey, alias string, then func(m *Model, err error) tea.Cmd) tea.Cmd {
 	// The feature as of the last Snapshot, so with it off no key press
 	// reads the config from disk.
-	if m.opts.Network == nil || !m.features.On(catalog.FeatureNetwork) {
+	if m.opts.Network == nil || !m.st.Snapshot().Experimental.On(catalog.FeatureNetwork) {
 		return then(m, nil)
 	}
 	if c := m.st.Get(alias); c != nil && c.Orphaned {
@@ -146,7 +146,7 @@ func (m *Model) openNetworkInput(in *networkInput) tea.Cmd {
 	}
 	// With no Network to choose, a Group set to none can still go back to
 	// inherit; anything else has nothing to choose.
-	if len(m.networks) == 0 && own == "" {
+	if len(m.st.Snapshot().Networks) == 0 && own == "" {
 		msg := "no networks; add one with: sshctl network add <name> " + network.ProbeSyntax
 		if in.back != nil {
 			in.back.say(msg, true)
@@ -159,7 +159,7 @@ func (m *Model) openNetworkInput(in *networkInput) tea.Cmd {
 	} else {
 		in.choices = []string{""}
 	}
-	for _, n := range m.networks {
+	for _, n := range m.st.Snapshot().Networks {
 		in.choices = append(in.choices, n.Name)
 	}
 	// A name with no record, as from a hand edit, is offered as it is, so

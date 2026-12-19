@@ -103,8 +103,10 @@ func TestTheFormRefusesAnUnknownSpace(t *testing.T) {
 	press(m, keyClear)
 	press(m, text("nope")...)
 	press(m, keyCtrlS)
-	if len(f.specs) != 0 || m.form() == nil || m.form().err != "no space nope" {
-		t.Errorf("saves %v, form %+v; want the form open saying no space nope", f.specs, m.form())
+	// The catalog's message, as sshctl edit gives it (ADR-0008).
+	want := `no Space "nope"; the Spaces are 1 default, 2 acme, 3 globex`
+	if len(f.specs) != 0 || m.form() == nil || m.form().err != want {
+		t.Errorf("saves %v, form %+v; want the form open saying %s", f.specs, m.form(), want)
 	}
 }
 

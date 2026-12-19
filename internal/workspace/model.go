@@ -87,15 +87,6 @@ type hideSpaceNoteMsg struct{ id int }
 type Model struct {
 	opts Options
 	st   *State
-	// identities holds the Snapshot's Selected identities, global and per
-	// Space, for the status line's key (see selectedIdentities).
-	identities Snapshot
-	// features says which Experimental features are on, as of the last
-	// Snapshot.
-	features catalog.Experimental
-	// networks are the Networks of the last Snapshot, which the Network
-	// prompt offers.
-	networks []catalog.Network
 	// checks are the Network probes in flight, by what waits for them,
 	// with each probe's id; checkSeq numbers them.
 	checks   map[checkKey]int
@@ -166,12 +157,8 @@ func New(opts Options) (*Model, error) {
 	if err != nil {
 		return nil, err
 	}
-	st := NewState(snap.Entries)
-	st.SetSpaces(snap.Spaces, snap.ActiveSpace)
-	st.SetGroups(snap.Groups)
-	st.SetSpace(snap.ActiveSpace)
-	st.RestoreCollapsed(snap.Collapsed)
-	m := &Model{opts: opts, st: st, endpoints: map[string]endpoint{}, identities: selectedIdentities(snap), features: snap.Experimental, networks: snap.Networks, checks: map[checkKey]int{}, ev: newEvents()}
+	st := NewState(snap)
+	m := &Model{opts: opts, st: st, endpoints: map[string]endpoint{}, checks: map[checkKey]int{}, ev: newEvents()}
 	m.sessions = &sessions{
 		st:         st,
 		ev:         m.ev,
@@ -719,23 +706,12 @@ func (m *Model) reload(alias, status string) tea.Cmd {
 	if err != nil {
 		return m.setStatus("reload: "+err.Error(), true)
 	}
-	m.st.Reload(snap.Entries)
+	m.st.Apply(snap)
 	clear(m.endpoints) // ssh_config may have changed
-	m.st.SetSpaces(snap.Spaces, snap.ActiveSpace)
-	m.st.SetGroups(snap.Groups)
-	m.identities = selectedIdentities(snap)
-	m.features = snap.Experimental
-	m.networks = snap.Networks
 	if alias != "" {
 		m.st.SetCursor(alias)
 	}
 	return m.setStatus(status, false)
-}
-
-// selectedIdentities is the part of snap that says which key each
-// Space's Connections use.
-func selectedIdentities(snap Snapshot) Snapshot {
-	return Snapshot{Identity: snap.Identity, SpaceIdentities: snap.SpaceIdentities}
 }
 
 // switchSpace makes the Space with Space number n the active Space; see
@@ -839,9 +815,12 @@ func (m *Model) startMove() tea.Cmd {
 // on that group's header.
 func (m *Model) moveTo(alias, group string) tea.Cmd {
 	typed := strings.TrimSpace(group)
-	group, ok := m.st.ResolveGroup(typed)
-	if !ok {
-		return m.setStatus("no group number "+typed, true)
+	group, err := m.st.ResolveGroup(typed)
+	if errors.Is(err, catalog.ErrUnknownGroup) {
+		group, err = typed, nil // asked to create below
+	}
+	if err != nil {
+		return m.setStatus(err.Error(), true)
 	}
 	c := m.st.Get(alias)
 	if c == nil || c.Group == group {
