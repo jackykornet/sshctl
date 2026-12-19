@@ -113,8 +113,8 @@ func TestGroupPromptEditsAtTheCursor(t *testing.T) {
 	m, f := newGroupModel(t)
 	press(m, keyPrefix, text("e")[0]) // rename web, prefilled
 	press(m, keys(keyHome, "my-", keyEnter)...)
-	if want := []string{"rename web→my-web"}; !reflect.DeepEqual(f.groupOps, want) {
-		t.Fatalf("group calls = %v, want %v", f.groupOps, want)
+	if got, want := storedGroups(t, f), []string{"my-web", "batch"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("stored Groups = %v, want %v", got, want)
 	}
 }
 
@@ -123,8 +123,8 @@ func TestMovePromptEditsAtTheCursor(t *testing.T) {
 	m.st.SetCursor("alpha")
 	press(m, keyPrefix, text("m")[0]) // prefilled with alpha's group, web
 	press(m, keys(keyHome, "batch", keyDelete, keyDelete, keyDelete, keyEnter)...)
-	if want := [][2]string{{"alpha", "batch"}}; !reflect.DeepEqual(f.moves, want) {
-		t.Fatalf("saved %v, want %v (status %q)", f.moves, want, m.status)
+	if got := storedGroup(t, f, "alpha"); got != "batch" {
+		t.Fatalf("saved alpha in %q, want batch (status %q)", got, m.status)
 	}
 }
 
