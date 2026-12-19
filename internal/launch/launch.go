@@ -1,6 +1,7 @@
-// Package launch is the Launch module: every way sshctl starts ssh for
-// Connections asks it first (ADR-0014). Plan reads the config and refuses
-// what cannot start; Wait probes the Networks the rest need.
+// Package launch is the Launch module: every Launch, from the command line
+// or the Workspace, is planned here first (ADR-0014). Plan reads the config
+// and refuses what cannot be Launched; Wait probes the Networks the rest
+// need.
 package launch
 
 import (
@@ -15,14 +16,14 @@ import (
 	"github.com/sshctl/sshctl/internal/openssh"
 )
 
-// Kind is what a Launch starts.
+// Kind is which of the three kinds of Launch a Launch is.
 type Kind int
 
 const (
 	// Login is an ssh session, interactive or running a remote command.
 	Login Kind = iota
-	// Tunnels runs a Connection's Tunnels (ADR-0012); a Connection with
-	// none is refused with ErrNoTunnels.
+	// Tunnels is a Launch of a Connection's Tunnels (ADR-0012); a
+	// Connection with none is refused with ErrNoTunnels.
 	Tunnels
 	// Action is an sshctl action on a Connection, such as Bootstrap or
 	// Provision, which builds its own ssh commands from the Target.
@@ -86,7 +87,7 @@ func New(c *catalog.Catalog, probe network.Prober) *Launcher {
 	return &Launcher{catalog: c, probe: probe}
 }
 
-// Target is an alias ssh may start for.
+// Target is an alias a Launch is for, once Plan has accepted it.
 type Target struct {
 	Alias string
 	// Identity is the Selected identity ssh uses, "" when OpenSSH chooses
