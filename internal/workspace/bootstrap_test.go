@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/sshctl/sshctl/internal/config"
 )
 
 var bootstrapLaunch = Launch{Action: ActionBootstrap}
@@ -36,10 +37,12 @@ func TestSuccessfulBootstrapReloadsConnectionList(t *testing.T) {
 		{"failure leaves the list", 1, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			m, r := newRecordingModel(t, []Entry{{Alias: "alpha", Managed: true}})
+			m, r := newRecordingModel(t, []Entry{{Alias: "alpha", Managed: true, Host: Host{HostName: "h"}}})
 			press(m, keyPrefix, text("i")[0])
 			// Bootstrap rewrote alpha's Host block while its tab ran.
-			r.entries = []Entry{{Alias: "alpha", Managed: true, Description: "bootstrapped"}}
+			r.edit(t, func(c *config.Config) {
+				c.Connections["alpha"] = config.Connection{Alias: "alpha", Description: "bootstrapped"}
+			})
 			endSession(m, m.st.Active().CurrentSession(), tt.code)
 			if got := m.st.Get("alpha").Description == "bootstrapped"; got != tt.reload {
 				t.Fatalf("list reloaded = %v, want %v", got, tt.reload)

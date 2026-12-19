@@ -7,6 +7,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/sshctl/sshctl/internal/config"
 )
 
 var tunnelLaunch = Launch{Kind: LaunchTunnel}
@@ -16,17 +17,16 @@ var tunnelLaunch = Launch{Kind: LaunchTunnel}
 // whose tunnels have been started: vps's, then prod-web's and db-main's.
 func newTunnelLayoutModel(t *testing.T, w, h int) *Model {
 	t.Helper()
-	m, err := New(Options{Catalog: &fakeCatalog{
-		entries: []Entry{
-			{Alias: "staging", Group: "web"},
-			{Alias: "prod-web", Description: "public site", Group: "web", Tunnels: []Tunnel{panelTunnel}},
-			{Alias: "db-main", Description: "postgres", Tunnels: []Tunnel{{LocalPort: 5433, RemoteHost: "localhost", RemotePort: 5432}}},
-			{Alias: "vps", Space: "vps", Tunnels: []Tunnel{{Name: "panel", LocalPort: 8084, RemoteHost: "localhost", RemotePort: 8083}}},
-		},
-		groups:   []string{"web"},
-		spaces:   []Space{{Name: "vps"}},
-		identity: "/home/me/.ssh/id_ed25519",
-	}})
+	m, err := New(Options{Catalog: entriesCatalog(t, []Entry{
+		{Alias: "staging", Group: "web"},
+		{Alias: "prod-web", Description: "public site", Group: "web", Tunnels: []Tunnel{panelTunnel}},
+		{Alias: "db-main", Description: "postgres", Tunnels: []Tunnel{{LocalPort: 5433, RemoteHost: "localhost", RemotePort: 5432}}},
+		{Alias: "vps", Space: "vps", Tunnels: []Tunnel{{Name: "panel", LocalPort: 8084, RemoteHost: "localhost", RemotePort: 8083}}},
+	}, config.Config{
+		Spaces: []config.Space{{Name: "default", Number: 1, Default: true}, {Name: "vps", Number: 2}},
+		Groups: []config.Group{{Name: "web"}},
+		State:  config.State{SelectedIdentity: "/home/me/.ssh/id_ed25519"},
+	})})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,8 +78,8 @@ func newTunnelProcessModel(t *testing.T, s script) *Model {
 	if runtime.GOOS == "windows" && s.cmd == "" {
 		t.Skip("uses POSIX-only tools")
 	}
-	f := &fakeCatalog{entries: tunnelEntries()}
-	l := &launches{conns: func() []Entry { return f.entries }, argv: s.argv}
+	f := entriesCatalog(t, tunnelEntries(), config.Config{})
+	l := &launches{conns: f.conns(t), argv: s.argv}
 	m, err := New(Options{Catalog: f, Launch: l})
 	if err != nil {
 		t.Fatal(err)
@@ -316,7 +316,11 @@ func TestXOnATunnelRowStopsItAndRRestartsIt(t *testing.T) {
 func TestRRefusesATunnelWhoseConnectionIsGone(t *testing.T) {
 	m, r := newRecordingModel(t, tunnelEntries())
 	startTunnels(m, "web")
-	r.entries = []Entry{{Alias: "web2", Tunnels: []Tunnel{panelTunnel}}, {Alias: "db"}}
+	r.setHosts(t, hostBlocks("web2", "db")) // web renamed to web2 in another terminal
+	r.edit(t, func(c *config.Config) {
+		delete(c.Connections, "web")
+		c.Connections["web2"] = config.Connection{Alias: "web2", Tunnels: []Tunnel{panelTunnel}}
+	})
 	m.reload("", "")
 	m.st.SetCursor("web2")
 	press(m, text("j")...)

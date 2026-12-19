@@ -7,6 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/sshctl/sshctl/internal/config"
 )
 
 var (
@@ -232,13 +233,13 @@ func TestPrefixOpensThePickerAndTheFilterFromThePane(t *testing.T) {
 }
 
 func TestPrefixRefreshReloadsTheList(t *testing.T) {
-	f := &fakeCatalog{entries: []Entry{{Alias: "alpha"}}, identity: "/k"}
+	f := entriesCatalog(t, []Entry{{Alias: "alpha"}}, config.Config{State: config.State{SelectedIdentity: "/k"}})
 	m, err := New(Options{Catalog: f})
 	if err != nil {
 		t.Fatal(err)
 	}
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 10})
-	f.entries = []Entry{{Alias: "alpha"}, {Alias: "beta"}}
+	f.setHosts(t, hostBlocks("alpha", "beta"))
 	press(m, keyPrefix, text("R")[0])
 	if m.st.Get("beta") == nil || m.status != "connection list refreshed" {
 		t.Fatalf("after ^B R: beta = %v, status = %q", m.st.Get("beta"), m.status)

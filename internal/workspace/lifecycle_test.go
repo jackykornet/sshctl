@@ -66,7 +66,7 @@ func TestReconnectRefusesLiveOrOrphanedSession(t *testing.T) {
 		t.Fatalf("reconnecting a live Session: err = %v calls = %v", err, r.calls)
 	}
 	pump(t, m, func() bool { return sess.Ended })
-	r.fakeCatalog.entries = []Entry{{Alias: "alpha", Orphaned: true}} // alpha's Host is gone
+	r.orphan(t, "alpha") // alpha's Host is gone
 	m.reconnect()
 	if !strings.Contains(m.status, "alpha is missing from ssh_config") || !sess.Ended || len(r.calls) != 1 {
 		t.Fatalf("reconnecting an orphaned Connection: status = %q ended = %v calls = %v", m.status, sess.Ended, r.calls)

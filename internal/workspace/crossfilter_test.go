@@ -7,6 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/sshctl/sshctl/internal/config"
 )
 
 func TestOpeningAMatchFromAnotherSpaceSwitchesToIt(t *testing.T) {
@@ -36,18 +37,16 @@ func TestOpeningAMatchFromAnotherSpaceSwitchesToIt(t *testing.T) {
 // ungrouped cache beside it in acme.
 func newPathModel(t *testing.T, w, h, listWidth int) *Model {
 	t.Helper()
-	m, err := New(Options{ListWidth: listWidth, Catalog: &fakeCatalog{
-		entries: []Entry{
-			{Alias: "staging", Group: "web"},
-			{Alias: "prod-web", Description: "public site", Group: "web"},
-			{Alias: "db", Description: "postgres", Space: "acme", Group: "data"},
-			{Alias: "cache", Space: "acme"},
-		},
-		groups:      []string{"web"},
-		spaces:      []Space{{Name: "acme"}, {Name: "idle", Number: 5}},
-		spaceGroups: []Group{{Name: "data", Space: "acme"}},
-		identity:    "/home/me/.ssh/id_ed25519",
-	}})
+	m, err := New(Options{ListWidth: listWidth, Catalog: entriesCatalog(t, []Entry{
+		{Alias: "staging", Group: "web"},
+		{Alias: "prod-web", Description: "public site", Group: "web"},
+		{Alias: "db", Description: "postgres", Space: "acme", Group: "data"},
+		{Alias: "cache", Space: "acme"},
+	}, config.Config{
+		Spaces: []config.Space{{Name: "default", Number: 1, Default: true}, {Name: "acme", Number: 2}, {Name: "idle", Number: 5}},
+		Groups: []config.Group{{Name: "web"}, {Name: "data", Space: "acme"}},
+		State:  config.State{SelectedIdentity: "/home/me/.ssh/id_ed25519"},
+	})})
 	if err != nil {
 		t.Fatal(err)
 	}

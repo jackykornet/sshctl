@@ -1,12 +1,14 @@
 package workspace
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/sshctl/sshctl/internal/config"
 )
 
 var keyClear = tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl}
@@ -24,22 +26,33 @@ var groupingEntries = []Entry{
 }
 
 // groupingModel is an 80x12 Workspace over groupingEntries, starting with
-// the collapsed groups, whose fakeCatalog records every SetGroup (moves) and
-// SetCollapsed (collapsed) call; SetGroup fails when failGroup is set.
+// the collapsed groups, whose testCatalog records every SetCollapsed call
+// (collapsed); SetGroup fails while setGroupErr is set.
 type groupingModel struct {
 	*Model
-	*fakeCatalog
+	*testCatalog
 }
 
 func newGroupingModel(t *testing.T, collapsed ...string) *groupingModel {
 	t.Helper()
-	f := &fakeCatalog{entries: groupingEntries, startCollapsed: collapsed}
-	m, err := New(Options{Catalog: f})
+	return newGroupingModelOver(t, entriesCatalog(t, groupingEntries, config.Config{State: config.State{CollapsedGroups: collapsed}}))
+}
+
+// newGroupingModelOver is an 80x12 Workspace over c.
+func newGroupingModelOver(t *testing.T, c *testCatalog) *groupingModel {
+	t.Helper()
+	m, err := New(Options{Catalog: c})
 	if err != nil {
 		t.Fatal(err)
 	}
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 12})
-	return &groupingModel{Model: m, fakeCatalog: f}
+	return &groupingModel{Model: m, testCatalog: c}
+}
+
+// storedCollapsed returns the collapsed Groups c stores.
+func storedCollapsed(t *testing.T, c *testCatalog) []string {
+	t.Helper()
+	return c.config(t).CollapsedGroups
 }
 
 func (g *groupingModel) rows() []string { return rowNames(g.st.Rows()) }
@@ -50,9 +63,12 @@ func TestEnterOnHeaderCollapsesAndSavesGroup(t *testing.T) {
 	if got, want := g.rows(), []string{"[batch]", "[web]", "alpha", "beta", "[]", "loose"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("rows = %v, want %v", got, want)
 	}
+	if got := storedCollapsed(t, g.testCatalog); !reflect.DeepEqual(got, []string{"batch"}) {
+		t.Fatalf("stored collapsed %v, want [batch]", got)
+	}
 	press(g.Model, keyEnter)
-	if want := [][]string{{"batch"}, {}}; !reflect.DeepEqual(g.collapsed, want) {
-		t.Fatalf("saved %v, want %v", g.collapsed, want)
+	if want := [][]string{{"batch"}, {}}; !reflect.DeepEqual(g.collapsed, want) || len(storedCollapsed(t, g.testCatalog)) != 0 {
+		t.Fatalf("saved %v (stored %v), want %v", g.collapsed, storedCollapsed(t, g.testCatalog), want)
 	}
 	if g.st.Active() != nil {
 		t.Fatal("toggling a header must not open anything")
@@ -102,7 +118,7 @@ func TestClickHeaderTogglesGroup(t *testing.T) {
 func TestCollapsedHeaderShowsOpenCount(t *testing.T) {
 	g := newGroupingModel(t, "web")
 	g.st.OpenSession("alpha")
-	if got := plainList(g.Model)[2]; !strings.Contains(got, "▸ web 2 ●1") {
+	if got := plainList(g.Model)[2]; !strings.Contains(got, "▸ 2 web 2 ●1") {
 		t.Fatalf("header = %q", got)
 	}
 }
@@ -132,8 +148,8 @@ func TestPrefixMMovesConnectionToTypedGroup(t *testing.T) {
 			if got := g.st.Get("alpha").Group; got != tt.group {
 				t.Errorf("group = %q, want %q", got, tt.group)
 			}
-			if want := [][2]string{{"alpha", tt.group}}; !reflect.DeepEqual(g.moves, want) {
-				t.Errorf("saved %v, want %v", g.moves, want)
+			if got := storedGroup(t, g.testCatalog, "alpha"); got != tt.group {
+				t.Errorf("stored group = %q, want %q", got, tt.group)
 			}
 		})
 	}
@@ -145,10 +161,10 @@ func TestPrefixMEscapeAndSaveErrorLeaveGroupAlone(t *testing.T) {
 	press(g.Model, keyPrefix, text("m")[0])
 	press(g.Model, text("x")...)
 	press(g.Model, tea.KeyPressMsg{Code: tea.KeyEscape})
-	if movePrompt(g.Model) != nil || g.st.Get("alpha").Group != "web" || len(g.moves) != 0 {
+	if movePrompt(g.Model) != nil || g.st.Get("alpha").Group != "web" || storedGroup(t, g.testCatalog, "alpha") != "web" {
 		t.Fatal("Esc should cancel the move")
 	}
-	g.failGroup = true
+	g.setGroupErr = errors.New("disk full")
 	press(g.Model, keyPrefix, text("m")[0], keyClear)
 	press(g.Model, append(text("batch"), keyEnter)...)
 	if g.st.Get("alpha").Group != "web" || !g.statusErr || !strings.Contains(g.status, "disk full") {
@@ -157,12 +173,9 @@ func TestPrefixMEscapeAndSaveErrorLeaveGroupAlone(t *testing.T) {
 }
 
 func TestStoredGroupsListInOrderWithEmptyOnesMarked(t *testing.T) {
-	f := &fakeCatalog{entries: groupingEntries, groups: []string{"web", "spare", "batch"}}
-	m, err := New(Options{Catalog: f})
-	if err != nil {
-		t.Fatal(err)
-	}
-	m.Update(tea.WindowSizeMsg{Width: 80, Height: 12})
+	m := newGroupingModelOver(t, entriesCatalog(t, groupingEntries, config.Config{
+		Groups: []config.Group{{Name: "web"}, {Name: "spare"}, {Name: "batch"}},
+	})).Model
 	if got, want := rowNames(m.st.Rows()), []string{"[web]", "alpha", "beta", "[spare]", "[batch]", "job", "[]", "loose"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("rows = %v, want %v", got, want)
 	}
@@ -172,16 +185,12 @@ func TestStoredGroupsListInOrderWithEmptyOnesMarked(t *testing.T) {
 }
 
 func TestGroupStaysListedAfterItsLastMemberMovesOut(t *testing.T) {
-	f := &fakeCatalog{entries: groupingEntries, groups: []string{"batch", "web"}}
-	m, err := New(Options{Catalog: f})
-	if err != nil {
-		t.Fatal(err)
-	}
-	m.Update(tea.WindowSizeMsg{Width: 80, Height: 12})
+	m := newGroupingModelOver(t, entriesCatalog(t, groupingEntries, config.Config{
+		Groups: []config.Group{{Name: "batch"}, {Name: "web"}},
+	})).Model
 	m.st.SetCursor("job")
 	press(m, keyPrefix, text("m")[0], keyClear)
 	press(m, append(text("web"), keyEnter)...)
-	f.entries = []Entry{{Alias: "job", Group: "web"}, groupingEntries[1], groupingEntries[2], groupingEntries[3]}
 	m.reload("", "")
 	if got, want := rowNames(m.st.Rows()), []string{"[batch]", "[web]", "alpha", "beta", "job", "[]", "loose"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("rows = %v, want %v", got, want)
@@ -189,7 +198,7 @@ func TestGroupStaysListedAfterItsLastMemberMovesOut(t *testing.T) {
 }
 
 func TestStartupShowsTheConfigNotice(t *testing.T) {
-	m, err := New(Options{Catalog: &fakeCatalog{}, Notice: `renamed group "2" to "group-2"`})
+	m, err := New(Options{Catalog: entriesCatalog(t, nil, config.Config{}), Notice: `renamed group "2" to "group-2"`})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,8 +230,8 @@ func TestDragConnectionOntoAnotherGroup(t *testing.T) {
 			if got := g.rows(); !reflect.DeepEqual(got, tt.wantRow) {
 				t.Errorf("rows = %v, want %v", got, tt.wantRow)
 			}
-			if want := [][2]string{{"alpha", tt.want}}; !reflect.DeepEqual(g.moves, want) {
-				t.Errorf("saved %v, want %v", g.moves, want)
+			if got := storedGroup(t, g.testCatalog, "alpha"); got != tt.want {
+				t.Errorf("stored group = %q, want %q", got, tt.want)
 			}
 		})
 	}
@@ -250,8 +259,8 @@ func TestDragWithoutMovingOrOffListChangesNothing(t *testing.T) {
 	g.Update(tea.MouseClickMsg{X: 5, Y: 3, Button: tea.MouseLeft})
 	g.Update(tea.MouseMotionMsg{X: 5, Y: 0, Button: tea.MouseLeft})
 	g.Update(tea.MouseReleaseMsg{X: 50, Y: 0, Button: tea.MouseLeft}) // over the pane
-	if len(g.moves) != 0 || g.st.Get("alpha").Group != "web" || g.mode.drag != nil {
-		t.Fatalf("moves = %v group = %q", g.moves, g.st.Get("alpha").Group)
+	if stored := storedGroup(t, g.testCatalog, "alpha"); stored != "web" || g.st.Get("alpha").Group != "web" || g.mode.drag != nil {
+		t.Fatalf("stored group = %q group = %q", stored, g.st.Get("alpha").Group)
 	}
 	if got, want := g.rows(), []string{"[batch]", "job", "[web]", "alpha", "beta", "[]", "loose"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("rows = %v, want %v", got, want)

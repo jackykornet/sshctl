@@ -15,17 +15,16 @@ import (
 // the last Update check, and whose Latest answers with latest, counting its
 // calls. A nil latest leaves Options.Latest nil, as workspace.updateCheck
 // false does.
-func newUpdateModel(t *testing.T, w, h int, version string, cache *config.UpdateCheck, latest func() (string, error)) (*Model, *fakeCatalog, *atomic.Int32) {
+func newUpdateModel(t *testing.T, w, h int, version string, cache *config.UpdateCheck, latest func() (string, error)) (*Model, *testCatalog, *atomic.Int32) {
 	t.Helper()
 	calls := &atomic.Int32{}
-	cat := &fakeCatalog{
-		entries: []Entry{
-			{Alias: "staging", Group: "web"},
-			{Alias: "db-main", Description: "postgres"},
-		},
-		groups:      []string{"web"},
-		updateCheck: cache,
-	}
+	cat := entriesCatalog(t, []Entry{
+		{Alias: "staging", Group: "web"},
+		{Alias: "db-main", Description: "postgres"},
+	}, config.Config{
+		Groups: []config.Group{{Name: "web"}},
+		State:  config.State{UpdateCheck: cache},
+	})
 	opts := Options{Catalog: cat, Version: version}
 	if latest != nil {
 		opts.Latest = func() (string, error) {
@@ -39,6 +38,14 @@ func newUpdateModel(t *testing.T, w, h int, version string, cache *config.Update
 	}
 	m.Update(tea.WindowSizeMsg{Width: w, Height: h})
 	return m, cat, calls
+}
+
+// sameCheck reports whether the stored Update check a is b.
+func sameCheck(a, b *config.UpdateCheck) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Latest == b.Latest && a.CheckedAt.Equal(b.CheckedAt)
 }
 
 // answer is a Latest that finds tag.
@@ -58,10 +65,7 @@ func TestUpdateCheckRunsWithNoRecentCheck(t *testing.T) {
 			if n := calls.Load(); n != 1 {
 				t.Errorf("Latest ran %d times, want once", n)
 			}
-			if len(cat.updateChecks) != 1 {
-				t.Fatalf("recorded %d Update checks, want 1", len(cat.updateChecks))
-			}
-			if got := cat.updateChecks[0]; got.Latest != "v0.8.0" || got.CheckedAt.Before(before) {
+			if got := cat.config(t).UpdateCheck; got == nil || got.Latest != "v0.8.0" || got.CheckedAt.Before(before) {
 				t.Errorf("recorded %+v, want v0.8.0 checked now", got)
 			}
 		})
@@ -123,8 +127,8 @@ func TestUpdateCheckDoesNotRun(t *testing.T) {
 			if n := calls.Load(); n != 0 {
 				t.Errorf("Latest ran %d times, want none", n)
 			}
-			if len(cat.updateChecks) != 0 {
-				t.Errorf("recorded %v, want no Update check", cat.updateChecks)
+			if got := cat.config(t).UpdateCheck; !sameCheck(got, tt.cache) {
+				t.Errorf("recorded %+v, want no Update check", got)
 			}
 			if s := screen(m); !strings.Contains(s, tt.shows) || strings.Contains(s, "→") != strings.Contains(tt.shows, "→") {
 				t.Errorf("screen:\n%s\nwant %q", s, tt.shows)
@@ -151,7 +155,7 @@ func TestFailedUpdateCheckChangesNothing(t *testing.T) {
 	if after := screen(m); after != before {
 		t.Errorf("screen changed:\n%s\nwas:\n%s", after, before)
 	}
-	if len(cat.updateChecks) != 0 || cat.updateCheck != stale {
-		t.Errorf("recorded %v, want the cache left alone", cat.updateChecks)
+	if got := cat.config(t).UpdateCheck; !sameCheck(got, stale) {
+		t.Errorf("recorded %+v, want the cache left alone", got)
 	}
 }

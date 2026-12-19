@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/sshctl/sshctl/internal/config"
 )
 
 // hintSites opens each place that shows a hint line, and returns the lines
@@ -74,7 +75,7 @@ func statusKeys(m *Model) []boundKey {
 // modalSite opens a modal with open, in a Workspace with web under the cursor.
 func modalSite(open func(m *Model)) func(t *testing.T) (*Model, []hintLine, []boundKey) {
 	return func(t *testing.T) (*Model, []hintLine, []boundKey) {
-		f := &fakeCatalog{entries: storeEntries()}
+		f := entriesCatalog(t, storeEntries(), config.Config{})
 		m, err := New(Options{Catalog: f})
 		if err != nil {
 			t.Fatal(err)

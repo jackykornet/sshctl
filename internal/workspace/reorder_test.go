@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/sshctl/sshctl/internal/config"
 )
 
 var (
@@ -24,13 +25,9 @@ var (
 //	2 ▾ web      5 ▾ spare
 func newReorderModel(t *testing.T) *groupingModel {
 	t.Helper()
-	f := &fakeCatalog{entries: groupingEntries, groups: []string{"batch", "web", "spare"}}
-	m, err := New(Options{Catalog: f})
-	if err != nil {
-		t.Fatal(err)
-	}
-	m.Update(tea.WindowSizeMsg{Width: 80, Height: 12})
-	return &groupingModel{Model: m, fakeCatalog: f}
+	return newGroupingModelOver(t, entriesCatalog(t, groupingEntries, config.Config{
+		Groups: []config.Group{{Name: "batch"}, {Name: "web"}, {Name: "spare"}},
+	}))
 }
 
 func TestGroupMoveKeysMoveTheGroupUnderTheCursor(t *testing.T) {
@@ -39,21 +36,21 @@ func TestGroupMoveKeysMoveTheGroupUnderTheCursor(t *testing.T) {
 	tests := []struct {
 		name     string
 		key      tea.KeyPressMsg
-		wantMove [2]any
+		wantMove []string
 		wantRows []string
 	}{
-		{"shift+up", keyShiftUp, [2]any{"web", 1}, up},
-		{"K", keyK, [2]any{"web", 1}, up},
-		{"shift+down", keyShiftDown, [2]any{"web", 3}, down},
-		{"J", keyJ, [2]any{"web", 3}, down},
+		{"shift+up", keyShiftUp, []string{"web", "batch", "spare"}, up},
+		{"K", keyK, []string{"web", "batch", "spare"}, up},
+		{"shift+down", keyShiftDown, []string{"batch", "spare", "web"}, down},
+		{"J", keyJ, []string{"batch", "spare", "web"}, down},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			g := newReorderModel(t)
 			g.st.SetCursorGroup("web")
 			press(g.Model, tt.key)
-			if want := [][2]any{tt.wantMove}; !reflect.DeepEqual(g.groupMoves, want) {
-				t.Errorf("MoveGroup calls = %v, want %v", g.groupMoves, want)
+			if got := storedGroups(t, g.testCatalog); !reflect.DeepEqual(got, tt.wantMove) {
+				t.Errorf("stored Groups = %v, want %v", got, tt.wantMove)
 			}
 			if got := g.rows(); !reflect.DeepEqual(got, tt.wantRows) {
 				t.Errorf("rows = %v, want %v", got, tt.wantRows)
@@ -83,8 +80,8 @@ func TestGroupMoveKeysAtTheEdgesOrOffAGroupHeaderDoNothing(t *testing.T) {
 			tt.setup(g.st)
 			before := g.rows()
 			press(g.Model, tt.key)
-			if len(g.groupMoves) != 0 {
-				t.Errorf("MoveGroup calls = %v, want none", g.groupMoves)
+			if got := storedGroups(t, g.testCatalog); !reflect.DeepEqual(got, []string{"batch", "web", "spare"}) {
+				t.Errorf("stored Groups = %v, want them unmoved", got)
 			}
 			if got := g.rows(); !reflect.DeepEqual(got, before) {
 				t.Errorf("rows = %v, want %v", got, before)
@@ -112,11 +109,11 @@ func TestDragGroupHeaderOntoAnotherHeaderMovesTheGroup(t *testing.T) {
 		name  string
 		from  int
 		to    int
-		want  [2]any
+		want  []string
 		first string
 	}{
-		{"up onto the first", 5, 0, [2]any{"spare", 1}, "[spare]"},
-		{"down onto the last", 0, 5, [2]any{"batch", 3}, "[web]"},
+		{"up onto the first", 5, 0, []string{"spare", "batch", "web"}, "[spare]"},
+		{"down onto the last", 0, 5, []string{"web", "spare", "batch"}, "[web]"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -128,8 +125,8 @@ func TestDragGroupHeaderOntoAnotherHeaderMovesTheGroup(t *testing.T) {
 				t.Errorf("status = %q, want a drop hint", g.renderStatus(80))
 			}
 			g.Update(tea.MouseReleaseMsg{X: 3, Y: tt.to, Button: tea.MouseLeft})
-			if want := [][2]any{tt.want}; !reflect.DeepEqual(g.groupMoves, want) {
-				t.Errorf("MoveGroup calls = %v, want %v", g.groupMoves, want)
+			if got := storedGroups(t, g.testCatalog); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("stored Groups = %v, want %v", got, tt.want)
 			}
 			if got := g.rows()[0]; got != tt.first {
 				t.Errorf("first row = %q, want %q", got, tt.first)
@@ -154,13 +151,13 @@ func TestDragGroupHeaderOffAnotherHeaderChangesNothing(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			g := newReorderModel(t)
-			before := g.rows()
+			before, stored := g.rows(), g.config(t)
 			g.Update(tea.MouseClickMsg{X: 3, Y: 2, Button: tea.MouseLeft}) // web
 			g.Update(tea.MouseMotionMsg{X: 3, Y: 1, Button: tea.MouseLeft})
 			g.Update(tea.MouseMotionMsg{X: tt.x, Y: tt.y, Button: tea.MouseLeft})
 			g.Update(tea.MouseReleaseMsg{X: tt.x, Y: tt.y, Button: tea.MouseLeft})
-			if len(g.groupMoves) != 0 || len(g.moves) != 0 || len(g.collapsed) != 0 {
-				t.Errorf("group moves %v, moves %v, collapsed %v; want none", g.groupMoves, g.moves, g.collapsed)
+			if after := g.config(t); !reflect.DeepEqual(after.Groups, stored.Groups) || !reflect.DeepEqual(after.Connections, stored.Connections) || len(g.collapsed) != 0 {
+				t.Errorf("stored Groups %v, Connections %v, collapsed %v; want none changed", after.Groups, after.Connections, g.collapsed)
 			}
 			if got := g.rows(); !reflect.DeepEqual(got, before) {
 				t.Errorf("rows = %v, want %v", got, before)

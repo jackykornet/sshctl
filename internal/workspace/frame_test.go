@@ -9,6 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/sshctl/sshctl/internal/config"
 	"github.com/sshctl/sshctl/internal/openssh"
 )
 
@@ -18,11 +19,14 @@ func newResolvingModel(t *testing.T, w, h int, endpoints map[string]openssh.Endp
 	t.Helper()
 	calls := &atomic.Int32{}
 	m, err := New(Options{
-		Catalog: &fakeCatalog{entries: []Entry{
+		Catalog: entriesCatalog(t, []Entry{
 			{Alias: "staging", Group: "web"},
 			{Alias: "prod-web", Description: "public site", Group: "web"},
 			{Alias: "db-main", Description: "postgres"},
-		}, groups: []string{"web"}, identity: "/home/me/.ssh/id_ed25519"},
+		}, config.Config{
+			Groups: []config.Group{{Name: "web"}},
+			State:  config.State{SelectedIdentity: "/home/me/.ssh/id_ed25519"},
+		}),
 		Resolve: func(alias string) (openssh.Endpoint, error) {
 			calls.Add(1)
 			e, ok := endpoints[alias]
@@ -153,10 +157,9 @@ func TestStatusHintsShowFiveKeysAt80Columns(t *testing.T) {
 
 func TestFrameGolden(t *testing.T) {
 	t.Run("space names that do not fit", func(t *testing.T) {
-		m, err := New(Options{Catalog: &fakeCatalog{
-			entries: []Entry{{Alias: "staging"}, {Alias: "db", Space: "customer-one-production"}},
-			spaces:  []Space{{Name: "customer-one-production"}, {Name: "customer-two-staging", Number: 3}},
-		}})
+		m, err := New(Options{Catalog: entriesCatalog(t, []Entry{{Alias: "staging"}, {Alias: "db", Space: "customer-one-production"}}, config.Config{
+			Spaces: []config.Space{{Name: "default", Number: 1, Default: true}, {Name: "customer-one-production", Number: 2}, {Name: "customer-two-staging", Number: 3}},
+		})})
 		if err != nil {
 			t.Fatal(err)
 		}
