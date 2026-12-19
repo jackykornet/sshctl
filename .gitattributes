@@ -6,3 +6,6 @@
 
 # Completion scripts are embedded in the binary; bash needs LF on every platform.
 cmd/sshctl/completion/* text eol=lf
+
+# Shell scripts run under bash or sh, which need LF on every platform.
+*.sh text eol=lf

@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Sourced (hidden) by docs/demo/sandbox/start.tape, from the repository root.
 # Builds sshctl and points HOME, the sshctl config and PATH at a copy of
 # docs/demo/sandbox/home, with docs/demo/sandbox/bin/ssh in place of
@@ -16,4 +17,4 @@ export XDG_CONFIG_HOME="$HOME/.config"
 export PATH="$demo/bin:$PATH"
 export PS1='$ '
 unset SSH_AUTH_SOCK SSH_CONNECTION SSH_TTY
-cd "$HOME"
+cd "$HOME" || return 1
